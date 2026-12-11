@@ -1,0 +1,91 @@
+name: SQLite driver feasibility probe
+'on':
+  push:
+    branches: [gmag/ci-sqlite-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Resolve candidate driver and exercise SQLite
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cp gmag/tests/sqlite-schema/schema.sql "$tmp/schema.sql"
+          cd "$tmp"
+          go version
+          go mod init example.invalid/gmag-sqlite-probe
+          go get modernc.org/sqlite@v1.64.0
+          go mod verify
+          go list -m all
+          cat > main.go <<'GO'
+          package main
+
+          import (
+              "database/sql"
+              "fmt"
+              "log"
+              "os"
+
+              _ "modernc.org/sqlite"
+          )
+
+          func must(err error) {
+              if err != nil { log.Fatal(err) }
+          }
+
+          func main() {
+              db, err := sql.Open("sqlite", "probe.sqlite3")
+              must(err)
+              defer db.Close()
+              db.SetMaxOpenConns(1)
+              for _, pragma := range []string{"foreign_keys=ON", "synchronous=EXTRA", "journal_mode=DELETE"} {
+                  _, err = db.Exec("PRAGMA " + pragma)
+                  must(err)
+              }
+              var version, mode string
+              var fk, sync int
+              must(db.QueryRow("SELECT sqlite_version()").Scan(&version))
+              must(db.QueryRow("PRAGMA journal_mode").Scan(&mode))
+              must(db.QueryRow("PRAGMA foreign_keys").Scan(&fk))
+              must(db.QueryRow("PRAGMA synchronous").Scan(&sync))
+              if mode != "delete" || fk != 1 || sync != 3 { log.Fatal("unexpected pragmas") }
+              schema, err := os.ReadFile("schema.sql")
+              must(err)
+              _, err = db.Exec(string(schema))
+              must(err)
+              _, err = db.Exec("INSERT INTO gpus(uuid,ordinal) VALUES ('GPU-probe',0)")
+              must(err)
+              tx, err := db.Begin()
+              must(err)
+              _, err = tx.Exec("UPDATE gpus SET enabled=1")
+              must(err)
+              must(tx.Rollback())
+              var enabled int
+              must(db.QueryRow("SELECT enabled FROM gpus").Scan(&enabled))
+              if enabled != 0 { log.Fatal("rollback failed") }
+              _, err = db.Exec("INSERT INTO operations(gpu_uuid,operation_id,phase,peer) VALUES ('unknown','op','claiming','peer')")
+              if err == nil { log.Fatal("foreign key constraint failed") }
+              fmt.Printf("SQLite %s; driver smoke probe passed\n", version)
+          }
+          GO
+          go build -o probe.exe .
+          ./probe.exe
