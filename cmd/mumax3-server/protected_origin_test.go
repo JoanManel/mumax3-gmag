@@ -179,11 +179,35 @@ func TestHostedProtectedOrigin(t *testing.T){
 	fileCall(testWorker,req(4),"read","user/nested/c.out/../../a.mx3",403)
 	fileCall(testWorker,req(4),"read","user/nested/c.out/../c.mx3",403)
 	fileCall(testWorker,req(1),"read","user/nested/a.mx3",409)
+	beat:=call("POST","/gmag/v1/heartbeat",testWorker,req(4),200)
+	if beat.Record==nil||beat.Record.HeartbeatNS<=0||beat.Record.State!=origingrant.Active{t.Fatal(beat)}
+	call("POST","/gmag/v1/heartbeat",testOther,req(4),409)
+	call("POST","/gmag/v1/heartbeat",testAdmin,req(4),403)
+	call("POST","/gmag/v1/heartbeat","",req(4),401)
+	call("POST","/gmag/v1/heartbeat",testWorker,req(3),409)
 	if e=proxy.Shutdown(ctx);e!=nil{t.Fatal(e)}
+	exit:=0
+	sealReq:=terminalRequest{OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,ExitStatus:&exit}
+	call("POST","/gmag/v1/seal",testOther,sealReq,409)
+	sealed:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
+	if sealed.Record==nil||sealed.Record.State!=origingrant.Sealed||sealed.Record.ExitStatus!=0||sealed.Record.Manifest.Files!=2||sealed.Record.Manifest.Bytes<=10||len(sealed.Record.Manifest.SHA256)!=64{t.Fatal(sealed)}
+	replaySeal:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
+	if replaySeal.Record==nil||*replaySeal.Record!=*sealed.Record{t.Fatal(replaySeal)}
+	exit=1
+	call("POST","/gmag/v1/seal",testWorker,sealReq,409)
+	exit=0
+	call("POST","/gmag/v1/heartbeat",testWorker,req(4),409)
+	fileCall(testWorker,req(4),"read",r.Record.Job,409)
+	fileCall(testWorker,req(4),"put","user/nested/c.out/table.txt",409)
 	stop()
 	addr,stop=launch(false)
 	defer stop()
 	fileCall(testWorker,req(4),"read",r.Record.Job,409)
+	after:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
+	if after.Record==nil||*after.Record!=*sealed.Record{t.Fatal(after)}
+	noNew:=call("POST","/gmag/v1/grant",testWorker,req(5),200)
+	if noNew.Record==nil||noNew.Record.State!=origingrant.NoGrant{t.Fatal(noNew)}
+	t.Log("durable seal: heartbeat, exact manifest receipt, replay, restart and write rejection verified")
 	if data,e=os.ReadFile(filepath.Join(root,"user","nested","c.mx3"));e!=nil||!strings.Contains(string(data),"synthetic fixture"){t.Fatal(string(data),e)}
 	t.Log("attempt transport: actual mock, checked append, isolated staging, scope/auth rejection and restart denial verified")
 	b,e:=os.ReadFile(sentinel)
