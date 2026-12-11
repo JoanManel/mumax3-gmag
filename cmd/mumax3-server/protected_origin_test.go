@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
+	"github.com/mumax/3/httpfs"
 )
 
 // All credentials below are public synthetic test fixtures, never deployed.
@@ -124,6 +128,64 @@ func TestHostedProtectedOrigin(t *testing.T){
 	if r.Record==nil||r.Record.State!=origingrant.NoGrant{t.Fatal(r)}
 	r=call("POST","/gmag/v1/grant",testWorker,req(4),200)
 	if r.Record==nil||r.Record.Job!="user/nested/c.mx3"{t.Fatal(r)}
+	// Exercise the real mock executable through the unchanged httpfs client
+	// and authenticated protected origin, not through the legacy file routes.
+	cfg:=attemptfs.Config{Origin:addr,OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,Credential:testWorker,Job:r.Record.Job,Timeout:5*time.Second}
+	ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
+	defer cancel()
+	proxy,e:=attemptfs.Start(ctx,cfg)
+	if e!=nil{t.Fatal(e)}
+	defer proxy.Shutdown(context.Background())
+	if duplicate,e:=attemptfs.Start(ctx,cfg);e==nil{_ = duplicate.Shutdown(ctx);t.Fatal("duplicate prepare accepted")}
+	input:=proxy.InputURL()
+	data,e:=httpfs.Read(input)
+	if e!=nil||!strings.Contains(string(data),"synthetic fixture"){t.Fatal(string(data),e)}
+	output:=strings.TrimSuffix(input,".mx3")+".out"
+	if e=httpfs.Mkdir(output);e!=nil{t.Fatal(e)}
+	cmd:=exec.Command(mock,"-gpu=0","-http=","-cache=","-f=0",input)
+	cmd.Dir=t.TempDir()
+	cmd.Env=hostedEnv(fixtureGPU,"")
+	if b,e:=cmd.CombinedOutput();e!=nil{t.Fatal(string(b),e)}
+	w,e:=httpfs.Create(output+"/table.txt")
+	if e!=nil{t.Fatal(e)}
+	if _,e=w.Write([]byte("row1\n"));e!=nil{t.Fatal(e)}
+	if e=w.Close();e!=nil{t.Fatal(e)}
+	if e=httpfs.AppendSize(output+"/table.txt",[]byte("row2\n"),5);e!=nil{t.Fatal(e)}
+	if e=httpfs.AppendSize(output+"/table.txt",[]byte("bad"),0);e==nil{t.Fatal("wrong offset accepted")}
+	if data,e=httpfs.Read(output+"/table.txt");e!=nil||string(data)!="row1\nrow2\n"{t.Fatal(string(data),e)}
+	for _,target:=range []string{input,output+"/exitstatus",output+"/STDOUT.TXT",output+"/NUL.txt",strings.Replace(input,"c.mx3","a.mx3",1),output+"/../other.txt"}{
+		if e=httpfs.Put(target,[]byte("must not write"));e==nil{t.Fatal("scope violation",target)}
+	}
+	if e=httpfs.Remove(output);e==nil{t.Fatal("attempt directory removal accepted")}
+	stage:=filepath.Join(db+".attempts",req(4).OperationID)
+	data,e=os.ReadFile(filepath.Join(stage,"mock-result.txt"))
+	if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
+	fileCall:=func(token string,identity originRequest,action,name string,want int){
+		t.Helper()
+		u:=url.URL{Scheme:"http",Host:addr,Path:attemptfs.Route,RawQuery:url.Values{"action":{action},"path":{name}}.Encode()}
+		q,e:=http.NewRequest("POST",u.String(),nil);if e!=nil{t.Fatal(e)}
+		q.Header.Set("Authorization","Bearer "+token)
+		q.Header.Set(attemptfs.OriginHeader,identity.OriginID)
+		q.Header.Set(attemptfs.OperationHeader,identity.OperationID)
+		q.Header.Set(attemptfs.GPUHeader,identity.GPU)
+		resp,e:=hostedHTTP.Do(q);if e!=nil{t.Fatal(e)}
+		defer resp.Body.Close();_,_=io.Copy(io.Discard,resp.Body)
+		if resp.StatusCode!=want{t.Fatal(action,name,resp.StatusCode,want)}
+	}
+	fileCall("",req(4),"read",r.Record.Job,401)
+	fileCall(testOther,req(4),"read",r.Record.Job,409)
+	fileCall(testAdmin,req(4),"read",r.Record.Job,403)
+	fileCall(testWorker,req(4),"read","user/nested/a.mx3",403)
+	fileCall(testWorker,req(4),"read","user/nested/c.out/../../a.mx3",403)
+	fileCall(testWorker,req(4),"read","user/nested/c.out/../c.mx3",403)
+	fileCall(testWorker,req(1),"read","user/nested/a.mx3",409)
+	if e=proxy.Shutdown(ctx);e!=nil{t.Fatal(e)}
+	stop()
+	addr,stop=launch(false)
+	defer stop()
+	fileCall(testWorker,req(4),"read",r.Record.Job,409)
+	if data,e=os.ReadFile(filepath.Join(root,"user","nested","c.mx3"));e!=nil||!strings.Contains(string(data),"synthetic fixture"){t.Fatal(string(data),e)}
+	t.Log("attempt transport: actual mock, checked append, isolated staging, scope/auth rejection and restart denial verified")
 	b,e:=os.ReadFile(sentinel)
 	if e!=nil||string(b)!="preserve"{t.Fatal(string(b),e)}
 	for _,name:=range []string{"a.out","b.out","c.out"}{
