@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/claimrpc"
+	"github.com/mumax/3/cmd/mumax3-server/internal/checkedexec"
+	"github.com/mumax/3/cmd/mumax3-server/internal/gpubinding"
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
 )
 
@@ -166,4 +168,46 @@ func TestHostedTwoNodeExecution(t *testing.T) {
 	body,err:=request("POST",addr,"/do/GiveJob/127.0.0.1:12345")
 	if err!=nil||body!=""{t.Fatal("completed job offered again",body,err)}
 	t.Logf("origin %s, compute %s: synthetic result, exitstatus 0 and FINISHED verified",addr,worker)
+}
+
+func TestHostedCheckedExecution(t *testing.T) {
+    server,mock:=hostedBinaries(t)
+    for _,code:=range []string{"0","7"}{
+        t.Run(code,func(t *testing.T){
+            root:=t.TempDir()
+            writeJob(t,root,"job.mx3")
+            port:=freePort(t)
+            addr:=launchHosted(t,server,mock,root,port,port,"","")
+            m,err:=gpucontrol.Initialize(filepath.Join(t.TempDir(),"state.sqlite3"),[]gpucontrol.Identity{{UUID:fixtureGPU,Slot:0}})
+            if err!=nil{t.Fatal(err)}
+            defer m.Close()
+            if err=m.SetEnabled(fixtureGPU,true);err!=nil{t.Fatal(err)}
+            c,err:=claimrpc.New(m,2*time.Second)
+            if err!=nil{t.Fatal(err)}
+            node:="127.0.0.1:12345"
+            grant,err:=c.Claim(context.Background(),fixtureGPU,addr,node)
+            if err!=nil||grant.Outcome!=gpucontrol.Granted{t.Fatal(grant,err)}
+            cfg:=checkedexec.Config{Executable:mock,WorkDir:t.TempDir(),SpoolDir:t.TempDir(),Node:node,GUI:"127.0.0.1:35367",ParentEnv:append(hostedEnv(fixtureGPU,""),"GMAG_MOCK_EXIT="+code),RequestTimeout:2*time.Second,HeartbeatInterval:100*time.Millisecond}
+            result,err:=checkedexec.Execute(m,grant.Token,gpubinding.Binding{UUID:fixtureGPU,Slot:0},cfg)
+            if err!=nil||!result.Published{t.Fatal(result,err)}
+            out:=filepath.Join(root,"user","nested","job.out")
+            status:="0";pageStatus:="class=FINISHED"
+            if code!="0"{status="1";pageStatus="class=FAILED"}
+            b,err:=os.ReadFile(filepath.Join(out,"exitstatus"))
+            if err!=nil||string(b)!=status{t.Fatal(string(b),err)}
+            page,err:=request("GET",addr,"/")
+            if err!=nil||!strings.Contains(page,pageStatus){t.Fatal(page,err)}
+            for _,name:=range []string{"host","start","alive","duration","stdout.txt"}{
+                b,err=os.ReadFile(filepath.Join(out,name))
+                if err!=nil||len(b)==0{t.Fatal(name,err)}
+            }
+            if code=="0"{
+                b,err=os.ReadFile(filepath.Join(out,"mock-result.txt"))
+                if err!=nil||!strings.Contains(string(b),"SYNTHETIC TEST ONLY"){t.Fatal(string(b),err)}
+            }
+            s:=m.Snapshot()[0]
+            if s.Activity!=gpucontrol.Finishing||s.Uncertain||s.Eligible(){t.Fatal(s)}
+            t.Logf("checked actual origin: mock exit %s, status %s, queue %s, token retained",code,status,pageStatus)
+        })
+    }
 }
