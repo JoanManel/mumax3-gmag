@@ -38,6 +38,7 @@ const (
 	Uncertain State="uncertain"
 	Completed State="completed"
 	Sealed State="sealed"
+	Installing State="installing"
 )
 
 type Request struct {
@@ -110,7 +111,7 @@ func open(db,root string,initialize bool)(*Ledger,error){
 		tx,e:=conn.SQL.Begin();if e!=nil{return nil,e}
 		defer tx.Rollback()
 		if _,e=tx.Exec(schema);e!=nil{return nil,e}
-		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,2,?,?)",id,root);e!=nil{return nil,e}
+		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,3,?,?)",id,root);e!=nil{return nil,e}
 		if e=tx.Commit();e!=nil{return nil,e}
 	}else{
 		var version,count int
@@ -118,7 +119,7 @@ func open(db,root string,initialize bool)(*Ledger,error){
 		if e=conn.SQL.QueryRow("PRAGMA quick_check").Scan(&check);e!=nil||check!="ok"{return nil,fmt.Errorf("%w: integrity check %q: %v",ErrPersistence,check,e)}
 		if e=conn.SQL.QueryRow("SELECT count(*) FROM origin_metadata").Scan(&count);e!=nil{return nil,e}
 		if e=conn.SQL.QueryRow("SELECT version,origin_id,job_root FROM origin_metadata WHERE singleton=1").Scan(&version,&id,&storedRoot);e!=nil{return nil,e}
-		if count!=1||version!=2||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
+		if count!=1||version!=3||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
 		// All active reservations survive a restart and become uncertain.
 		if _,e=conn.SQL.Exec("UPDATE grants SET state='uncertain',diagnostic='origin restarted before completion' WHERE state='active'");e!=nil{return nil,e}
 	}
@@ -247,7 +248,7 @@ func(l *Ledger) Reservations()(map[string]State,error){
 		var state State
 		if e=rows.Scan(&job,&key,&state);e!=nil{return nil,l.fail(e)}
 		k,e:=jobKey(job)
-		if e!=nil||k!=key||(state!=Active&&state!=Uncertain&&state!=Completed&&state!=Sealed){return nil,l.fail(ErrState)}
+		if e!=nil||k!=key||(state!=Active&&state!=Uncertain&&state!=Completed&&state!=Sealed&&state!=Installing){return nil,l.fail(ErrState)}
 		if _,ok:=out[key];ok{return nil,l.fail(ErrState)}
 		out[key]=state
 	}
@@ -302,5 +303,32 @@ func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest)(Record,e
 	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("seal affected %d: %v",n,e))}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
 	r.State,r.ExitStatus,r.Manifest=Sealed,exit,manifest
+	return r,nil
+}
+
+// BeginPublication commits an intent for the immutable job-derived destination.
+// FinishPublication is called only after verified installation. Neither grants
+// worker GPU release; the caller must serialize with attempt file operations.
+func(l *Ledger) BeginPublication(req Request,job string,manifest Manifest)(Record,error){
+	return l.publicationTransition(req,job,manifest,Sealed,Installing)
+}
+func(l *Ledger) FinishPublication(req Request,job string,manifest Manifest)(Record,error){
+	return l.publicationTransition(req,job,manifest,Installing,Completed)
+}
+func(l *Ledger) publicationTransition(req Request,job string,manifest Manifest,from,to State)(Record,error){
+	l.mu.Lock();defer l.mu.Unlock()
+	if e:=l.validate(req);e!=nil{return Record{},e}
+	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
+	defer tx.Rollback()
+	r,found,e:=lookup(tx,req)
+	if e!=nil{if errors.Is(e,ErrIdentity){return Record{},e};return Record{},l.fail(e)}
+	if !found||r.Job!=job||!manifest.valid()||r.Manifest!=manifest{return Record{},ErrState}
+	if r.State==to{return r,nil}
+	if r.State!=from{return Record{},ErrState}
+	res,e:=tx.Exec("UPDATE grants SET state=? WHERE operation_id=? AND state=?",to,req.OperationID,from)
+	if e!=nil{return Record{},l.fail(e)}
+	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("publication affected %d: %v",n,e))}
+	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
+	r.State=to
 	return r,nil
 }
