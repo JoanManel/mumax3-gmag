@@ -15,3 +15,11 @@ Next step: review contracts, define internal Go interface and CUDA-independent m
 
 ## Language policy
 Public repository documentation, source code, comments, filenames, identifiers, UI text, commit messages, pull requests and issues use English. Private working conversations and internal laboratory documentation may remain in Catalan. The initial Catalan documentation was translated and renamed before integration; technical scope, baseline and validation status are unchanged. See [AGENTS.md](../../AGENTS.md).
+
+## M3 admission core — 2026-12-11
+
+Initial contracts were merged through PR #1, commit 8027dff61ab2dbe84b63367faaa93e6a0658fd9a. The documentation branch was retained. The next topic branch is gmag/m3-gpu-control-core (the upstream dev branch prevents using dev/ as a branch namespace). The new independent Go package cmd/mumax3-server/internal/gpucontrol implements an in-memory admission state machine and unit tests; the original scheduler is unchanged. Code and tests at commit 135410309e89f092afb7b9b0a9eddea608b7a8b7. See [M3 admission core](m3-admission-core.md) for precise scope, hashes and test evidence.
+
+Local Go 1.23.2 Linux amd64: six tests including three claim-response subtests passed; race detector with count=20 passed, go vet passed. Published blobs match tested files. The environment could not clone GitHub; isolated new package and verified go.mod only, not a full server build. No physical or distributed RPC validation and no deployment.
+
+M3 partially implemented and unit-tested, not complete. M4 draining semantics partially covered in memory; durable state, identity discovery, transport handoff, actual process/publication observations and reconciliation remain pending. Next step: durable journal and generation/recovery design, then mock and RPC adapter tests before scheduler integration. M1 Windows and all new tests on laboratory computers remain deferred. No change to M2, M5 or M6 acceptance gates.
