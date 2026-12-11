@@ -184,14 +184,8 @@ func(p *protectedOrigin) reload()error{
 	return nil
 }
 
-type originRequest struct {
-	OriginID, OperationID, GPU string
-}
-type originReply struct {
-	OriginID string
-	Found bool
-	Record *origingrant.Record
-}
+type originRequest = origingrant.ClaimRequest
+type originReply = origingrant.Reply
 
 func(p *protectedOrigin) authenticate(r *http.Request)(string,bool,bool){
 	h:=r.Header.Get("Authorization")
@@ -317,10 +311,7 @@ func(p *protectedOrigin) serveFile(w http.ResponseWriter,r *http.Request,worker 
 	}
 }
 
-type terminalRequest struct {
-	OriginID,OperationID,GPU string
-	ExitStatus *int
-}
+type terminalRequest = origingrant.TerminalRequest
 
 func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,worker string){
 	var in terminalRequest
