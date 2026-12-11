@@ -1,0 +1,230 @@
+// Package origingrant is a durable reservation ledger, not a job scheduler.
+// No network endpoint, requeue, or release authority is implemented here.
+package origingrant
+
+import (
+	"crypto/rand"
+	"database/sql"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/mumax/3/cmd/mumax3-server/internal/localdb"
+)
+
+//go:embed schema.sql
+var schema string
+
+var (
+	ErrIdentity=errors.New("invalid or conflicting origin request identity")
+	ErrReserved=errors.New("job path already reserved")
+	ErrState=errors.New("invalid origin grant transition")
+	ErrPersistence=errors.New("origin grant store unavailable")
+)
+
+type State string
+const (
+	NoGrant State="no_grant"
+	Active State="active"
+	Uncertain State="uncertain"
+	Completed State="completed"
+)
+
+type Request struct {
+	OriginID, OperationID, Worker, GPU string
+}
+
+type Record struct {
+	Request Request
+	Job string
+	State State
+	ExitStatus int // -1 when no terminal disposition exists
+	Diagnostic string
+}
+
+type Ledger struct {
+	mu sync.Mutex
+	conn *localdb.DB
+	id string
+	fault error
+	closed bool
+}
+
+var gpuPattern=regexp.MustCompile("^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+func validID(s string)bool{
+	b,e:=hex.DecodeString(s)
+	return e==nil&&len(b)==16&&hex.EncodeToString(b)==s
+}
+
+func cleanText(s string)bool{
+	return s!=""&&strings.TrimSpace(s)==s&&strings.IndexFunc(s,unicode.IsControl)<0
+}
+
+// Job is a canonical origin-relative path; it is not a host-dependent ID.
+// Case folding is deliberately conservative across platforms, but does not
+// prove filesystem identity. The caller must enforce root/path containment.
+func jobKey(job string)(string,error){
+	if path.Clean(job)!=job||strings.HasPrefix(job,"/")||!strings.HasSuffix(job,".mx3")||strings.ContainsAny(job,"\\%?#:<>|*\"")||strings.IndexFunc(job,unicode.IsControl)>=0{return "",ErrIdentity}
+	parts:=strings.Split(job,"/")
+	if len(parts)<2{return "",ErrIdentity}
+	for _,p:=range parts{
+		if !cleanText(p)||p=="."||p==".."||strings.HasSuffix(p,"."){return "",ErrIdentity}
+	}
+	return strings.ToLower(job),nil
+}
+
+func canonicalPaths(db,root string)(string,string,error){
+	if !filepath.IsAbs(db)||!filepath.IsAbs(root){return "","",ErrIdentity}
+	r,e:=filepath.EvalSymlinks(root);if e!=nil{return "","",e}
+	info,e:=os.Stat(r);if e!=nil{return "","",e};if !info.IsDir(){return "","",ErrIdentity}
+	parent,e:=filepath.EvalSymlinks(filepath.Dir(db));if e!=nil{return "","",e}
+	db=filepath.Join(parent,filepath.Base(db))
+	rel,e:=filepath.Rel(r,db)
+	if e==nil&&rel!=".."&&!strings.HasPrefix(rel,".."+string(os.PathSeparator)){return "","",errors.New("database must be outside job root")}
+	return db,r,nil
+}
+
+func open(db,root string,initialize bool)(*Ledger,error){
+	db,root,e:=canonicalPaths(db,root);if e!=nil{return nil,e}
+	conn,e:=localdb.Open(db,initialize);if e!=nil{return nil,fmt.Errorf("%w: %v",ErrPersistence,e)}
+	ok:=false
+	defer func(){if !ok{_ = conn.Close()}}()
+	var id string
+	if initialize{
+		var random [16]byte
+		if _,e=rand.Read(random[:]);e!=nil{return nil,e}
+		id=hex.EncodeToString(random[:])
+		tx,e:=conn.SQL.Begin();if e!=nil{return nil,e}
+		defer tx.Rollback()
+		if _,e=tx.Exec(schema);e!=nil{return nil,e}
+		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,1,?,?)",id,root);e!=nil{return nil,e}
+		if e=tx.Commit();e!=nil{return nil,e}
+	}else{
+		var version,count int
+		var check,storedRoot string
+		if e=conn.SQL.QueryRow("PRAGMA quick_check").Scan(&check);e!=nil||check!="ok"{return nil,fmt.Errorf("%w: integrity check %q: %v",ErrPersistence,check,e)}
+		if e=conn.SQL.QueryRow("SELECT count(*) FROM origin_metadata").Scan(&count);e!=nil{return nil,e}
+		if e=conn.SQL.QueryRow("SELECT version,origin_id,job_root FROM origin_metadata WHERE singleton=1").Scan(&version,&id,&storedRoot);e!=nil{return nil,e}
+		if count!=1||version!=1||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
+		// All active reservations survive a restart and become uncertain.
+		if _,e=conn.SQL.Exec("UPDATE grants SET state='uncertain',diagnostic='origin restarted before completion' WHERE state='active'");e!=nil{return nil,e}
+	}
+	ok=true
+	return &Ledger{conn:conn,id:id},nil
+}
+
+func Initialize(db,root string)(*Ledger,error){return open(db,root,true)}
+func Open(db,root string)(*Ledger,error){return open(db,root,false)}
+func (l *Ledger) ID()string{return l.id}
+
+func(l *Ledger) validate(req Request)error{
+	if l.closed||l.fault!=nil{return ErrPersistence}
+	if req.OriginID!=l.id||!validID(req.OperationID)||!cleanText(req.Worker)||!gpuPattern.MatchString(req.GPU){return ErrIdentity}
+	return nil
+}
+func(l *Ledger) fail(e error)error{
+	l.fault=fmt.Errorf("%w: %v",ErrPersistence,e)
+	return l.fault
+}
+
+type queryer interface{QueryRow(string,...any)*sql.Row}
+
+func lookup(q queryer,req Request)(Record,bool,error){
+	var r Record
+	r.Request=req
+	r.ExitStatus=-1
+	var worker,gpu string
+	var job sql.NullString
+	var exit sql.NullInt64
+	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic)
+	if e==sql.ErrNoRows{return Record{},false,nil}
+	if e!=nil{return Record{},false,e}
+	if worker!=req.Worker||gpu!=req.GPU{return Record{},false,ErrIdentity}
+	r.Job=job.String
+	if exit.Valid{r.ExitStatus=int(exit.Int64)}
+	return r,true,nil
+}
+
+func(l *Ledger) Lookup(req Request)(Record,bool,error){
+	l.mu.Lock();defer l.mu.Unlock()
+	if e:=l.validate(req);e!=nil{return Record{},false,e}
+	r,found,e:=lookup(l.conn.SQL,req)
+	if e!=nil&&!errors.Is(e,ErrIdentity){e=l.fail(e)}
+	return r,found,e
+}
+
+// Decide receives the native scheduler's candidate (empty only when it has
+// verified no candidate). Replay never selects a different job. A reservation
+// conflict is not recorded as a no-grant decision.
+func(l *Ledger) Decide(req Request,candidate string)(Record,error){
+	l.mu.Lock();defer l.mu.Unlock()
+	if e:=l.validate(req);e!=nil{return Record{},e}
+	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
+	defer tx.Rollback()
+	r,found,e:=lookup(tx,req)
+	if e!=nil{if errors.Is(e,ErrIdentity){return Record{},e};return Record{},l.fail(e)}
+	if found{return r,nil}
+	var job,key any
+	state:=NoGrant
+	if candidate!=""{
+		k,e:=jobKey(candidate);if e!=nil{return Record{},e}
+		var existing string
+		e=tx.QueryRow("SELECT operation_id FROM grants WHERE job_key=?",k).Scan(&existing)
+		if e==nil{return Record{},ErrReserved}
+		if e!=sql.ErrNoRows{return Record{},l.fail(e)}
+		job,key,state=candidate,k,Active
+	}
+	if _,e=tx.Exec("INSERT INTO grants(operation_id,worker,gpu_uuid,job_path,job_key,state) VALUES(?,?,?,?,?,?)",req.OperationID,req.Worker,req.GPU,job,key,state);e!=nil{return Record{},l.fail(e)}
+	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
+	return Record{Request:req,Job:candidate,State:state,ExitStatus:-1},nil
+}
+
+// MarkUncertain does not release a path, even if the worker has disappeared.
+func(l *Ledger) MarkUncertain(req Request,job,reason string)(Record,error){
+	if !cleanText(reason){return Record{},ErrState}
+	return l.transition(req,job,Uncertain,-1,reason)
+}
+
+// RecordCompletion is for a future trusted origin finalizer AFTER verifying
+// terminal evidence. It does not itself verify process or publication facts.
+// It cannot resolve uncertain records and never releases the reserved path.
+func(l *Ledger) RecordCompletion(req Request,job string,exit int)(Record,error){
+	if exit!=0&&exit!=1{return Record{},ErrState}
+	return l.transition(req,job,Completed,exit,"")
+}
+
+func(l *Ledger) transition(req Request,job string,to State,exit int,reason string)(Record,error){
+	l.mu.Lock();defer l.mu.Unlock()
+	if e:=l.validate(req);e!=nil{return Record{},e}
+	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
+	defer tx.Rollback()
+	r,found,e:=lookup(tx,req)
+	if e!=nil{if errors.Is(e,ErrIdentity){return Record{},e};return Record{},l.fail(e)}
+	if !found||r.Job==""||r.Job!=job{return Record{},ErrState}
+	if r.State==to&&r.ExitStatus==exit{return r,nil}
+	if r.State!=Active{return Record{},ErrState}
+	var terminal any
+	if to==Completed{terminal=exit}
+	res,e:=tx.Exec("UPDATE grants SET state=?,exit_status=?,diagnostic=? WHERE operation_id=? AND state='active'",to,terminal,reason,req.OperationID)
+	if e!=nil{return Record{},l.fail(e)}
+	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("transition affected %d: %v",n,e))}
+	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
+	r.State,r.ExitStatus,r.Diagnostic=to,exit,reason
+	return r,nil
+}
+
+func(l *Ledger) Close()error{
+	l.mu.Lock();defer l.mu.Unlock()
+	if l.closed{return ErrPersistence}
+	l.closed=true
+	return errors.Join(l.fault,l.conn.Close())
+}
