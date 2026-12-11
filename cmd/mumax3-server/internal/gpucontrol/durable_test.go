@@ -3,16 +3,17 @@ package gpucontrol
 import (
 	"os"
 	"path/filepath"
-	"runtime"
+	"bufio"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
 	"testing"
 )
 
 func durableFixture(t *testing.T) (string, []Identity, *DurableManager) {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux journal backend")
-	}
-	path := filepath.Join(t.TempDir(), "state.jsonl")
+	path := filepath.Join(t.TempDir(), "state.sqlite3")
 	ids := []Identity{{"GPU-a", 0}, {"GPU-b", 1}}
 	m, err := Initialize(path, ids)
 	require(t, err)
@@ -88,26 +89,19 @@ func TestDurableExclusiveOwnershipAndMissingState(t *testing.T) {
 	require(t, m.Close())
 	_, err = Initialize(path, ids)
 	expect(t, err, ErrPersistence)
-	_, err = Open(filepath.Join(t.TempDir(), "missing.jsonl"), ids)
+	_, err = Open(filepath.Join(t.TempDir(), "missing.sqlite3"), ids)
 	expect(t, err, ErrPersistence)
 	m, err = Open(path, ids)
 	require(t, err)
 	require(t, m.Close())
 }
 
-func TestDurableRejectsCorruptTail(t *testing.T) {
+func TestDurableRejectsCorruptDatabase(t *testing.T) {
 	path, ids, m := durableFixture(t)
 	require(t, m.Close())
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-	require(t, err)
-	_, err = f.WriteString("{\"partial\":")
-	require(t, err)
-	require(t, f.Close())
-	_, err = Open(path, ids)
+	require(t, os.WriteFile(path, []byte("not a SQLite database"), 0600))
+	_, err := Open(path, ids)
 	expect(t, err, ErrPersistence)
-	if _, err = os.Stat(path + ".lock"); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestDurableRejectsInventoryChange(t *testing.T) {
@@ -121,7 +115,7 @@ func TestDurableRejectsInventoryChange(t *testing.T) {
 func TestDurableWriteFailureBlocksAdmission(t *testing.T) {
 	path, ids, m := durableFixture(t)
 	require(t, m.SetEnabled("GPU-a", true))
-	require(t, m.journal.file.Close()) // deterministic write failure injection
+	require(t, m.store.db.Close()) // deterministic write failure injection
 	a, err := m.BeginClaim("GPU-a", "peer")
 	expect(t, err, ErrPersistence)
 	if a != (Token{}) {
@@ -134,6 +128,110 @@ func TestDurableWriteFailureBlocksAdmission(t *testing.T) {
 	}
 	expect(t, m.SetEnabled("GPU-a", false), ErrPersistence)
 	expect(t, m.Close(), ErrPersistence)
-	_, err = Open(path, ids)
-	expect(t, err, ErrPersistence)
+	m, err = Open(path, ids)
+    require(t,err)
+    if !m.Snapshot()[0].RecoveryRequired || m.Snapshot()[0].Eligible() { t.Fatal(m.Snapshot()) }
+    _,err=m.BeginClaim("GPU-a","peer")
+    expect(t,err,ErrBlocked)
+    require(t,m.Close())
+}
+
+func TestSQLiteRollbackOnConstraintFailure(t *testing.T) {
+    path, ids, m := durableFixture(t)
+    _,err:=m.store.db.Exec("CREATE TRIGGER reject_enable BEFORE UPDATE OF enabled ON gpus WHEN NEW.enabled=1 BEGIN SELECT RAISE(ABORT,'injected error'); END")
+    require(t,err)
+    expect(t,m.SetEnabled("GPU-a",true),ErrPersistence)
+    var enabled, revision int
+    require(t,m.store.db.QueryRow("SELECT enabled FROM gpus WHERE uuid='GPU-a'").Scan(&enabled))
+    require(t,m.store.db.QueryRow("SELECT revision FROM metadata").Scan(&revision))
+    if enabled!=0 || revision!=0 || m.Snapshot()[0].Healthy { t.Fatal(enabled,revision,m.Snapshot()) }
+    _,err=m.store.db.Exec("DROP TRIGGER reject_enable")
+    require(t,err)
+    expect(t,m.Close(),ErrPersistence)
+    m,err=Open(path,ids)
+    require(t,err)
+    if !m.Snapshot()[0].RecoveryRequired { t.Fatal(m.Snapshot()) }
+    require(t,m.Close())
+}
+
+// Test process helper: no production process, no GPU.
+func TestCrashHelper(t *testing.T) {
+    path:=os.Getenv("GMAG_TEST_CRASH_DB")
+    if path=="" { return }
+    m,err:=Initialize(path,[]Identity{{"GPU-a",0},{"GPU-b",1}})
+    require(t,err)
+    require(t,m.SetEnabled("GPU-a",true))
+    _,err=m.BeginClaim("GPU-a","peer")
+    require(t,err)
+    require(t,m.SetEnabled("GPU-b",true))
+    fmt.Println("GMAG_READY")
+    var b [1]byte
+    // Remain alive until killed by the parent test; do not close the manager.
+    _,_=os.Stdin.Read(b[:])
+    os.Exit(19)
+}
+
+func TestAbruptProcessDeathAndLifetimeLock(t *testing.T) {
+    path:=filepath.Join(t.TempDir(),"state.sqlite3")
+    ids:=[]Identity{{"GPU-a",0},{"GPU-b",1}}
+    cmd:=exec.Command(os.Args[0],"-test.run=^TestCrashHelper$")
+    cmd.Env=append(os.Environ(),"GMAG_TEST_CRASH_DB="+path)
+    input,err:=cmd.StdinPipe()
+    require(t,err)
+    defer input.Close()
+    output,err:=cmd.StdoutPipe()
+    require(t,err)
+    cmd.Stderr=os.Stderr
+    require(t,cmd.Start())
+    waited:=false
+    defer func(){ if !waited { _=cmd.Process.Kill(); _=cmd.Wait() } }()
+    ready:=make(chan string,1)
+    go func(){ r:=bufio.NewReader(output); line,_:=r.ReadString('\n'); ready<-strings.TrimSpace(line) }()
+    select {
+    case line:=<-ready:
+        if line!="GMAG_READY" { t.Fatalf("unexpected child response: %q",line) }
+    case <-time.After(30*time.Second):
+        t.Fatal("child did not reach committed state")
+    }
+    _,err=Open(path,ids)
+    expect(t,err,ErrPersistence)
+    require(t,cmd.Process.Kill())
+    if err=cmd.Wait(); err==nil { t.Fatal("child unexpectedly exited cleanly") }
+    waited=true
+    m,err:=Open(path,ids)
+    require(t,err)
+    s:=m.Snapshot()
+    if !s[0].Uncertain || s[0].Token.OperationID=="" || !s[0].RecoveryRequired || !s[1].RecoveryRequired || s[1].Eligible() || s[1].Drained() { t.Fatal(s) }
+    _,err=m.BeginClaim("GPU-b","peer")
+    expect(t,err,ErrBlocked)
+    require(t,m.Close())
+    m,err=Open(path,ids)
+    require(t,err)
+    if !m.Snapshot()[1].RecoveryRequired { t.Fatal("recovery gate lost on clean close") }
+    require(t,m.Close())
+}
+
+func TestFreshOperationIDAfterRestoringOldSequence(t *testing.T) {
+    path, ids, m := durableFixture(t)
+    require(t,m.SetEnabled("GPU-a",true))
+    require(t,m.Close())
+    backup,err:=os.ReadFile(path)
+    require(t,err)
+    m,err=Open(path,ids)
+    require(t,err)
+    a,err:=m.BeginClaim("GPU-a","peer")
+    require(t,err)
+    require(t,m.ResolveClaim(a,NoGrant,""))
+    require(t,m.Close())
+    // Artificial offline restore, only to test token identity. Restoration
+    // must not be used in production without explicit reconciliation.
+    require(t,os.WriteFile(path,backup,0600))
+    m,err=Open(path,ids)
+    require(t,err)
+    b,err:=m.BeginClaim("GPU-a","peer")
+    require(t,err)
+    if a.Sequence!=b.Sequence || a.OperationID==b.OperationID { t.Fatal(a,b) }
+    expect(t,m.ResolveClaim(a,NoGrant,""),ErrToken)
+    require(t,m.ResolveClaim(b,NoGrant,""))
+    require(t,m.Close())
 }
