@@ -2,6 +2,7 @@ package claimrpc
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -104,4 +105,27 @@ func TestPreDispatchValidation(t *testing.T){
 	if _,e:=c.Claim(ctx,gpu,"127.0.0.1:99",node);!errors.Is(e,context.Canceled){t.Fatal(e)}
 	if _,e:=c.Claim(context.Background(),gpu,"bad/path",node);e==nil{t.Fatal("invalid address accepted")}
 	if !m.Snapshot()[0].Eligible(){t.Fatal(m.Snapshot())}
+}
+
+func TestGrantPersistenceFailure(t *testing.T) {
+	m,c,p:=setup(t,time.Second)
+	// Test-only injection using a separate connection, not a supported
+	// production writer. Fail only the transaction recording the grant.
+	db,e:=sql.Open("sqlite",p)
+	if e!=nil{t.Fatal(e)}
+	_,e=db.Exec("CREATE TRIGGER reject_grant BEFORE INSERT ON operations WHEN NEW.job_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'injected grant persistence failure'); END")
+	if e!=nil{_ = db.Close();t.Fatal(e)}
+	if e=db.Close();e!=nil{t.Fatal(e)}
+	s:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){fmt.Fprint(w,r.Host+"/user/job.mx3")}))
+	defer s.Close()
+	result,e:=c.Claim(context.Background(),gpu,peerOf(s),node)
+	if !errors.Is(e,gpucontrol.ErrPersistence)||result.Outcome!=gpucontrol.Granted||result.JobID==""{t.Fatal(result,e)}
+	state:=m.Snapshot()[0]
+	if state.Healthy||state.Eligible()||state.Drained()||state.Activity!=gpucontrol.Claiming||state.JobID!=""||state.Token!=result.Token{t.Fatal(state)}
+	if e=m.Close();!errors.Is(e,gpucontrol.ErrPersistence){t.Fatal(e)}
+	reopened,e:=gpucontrol.Open(p,[]gpucontrol.Identity{{UUID:gpu,Slot:0}})
+	if e!=nil{t.Fatal(e)}
+	defer reopened.Close()
+	state=reopened.Snapshot()[0]
+	if !state.Uncertain||!state.RecoveryRequired||state.Eligible()||state.Token!=result.Token{t.Fatal(state)}
 }
