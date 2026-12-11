@@ -1,0 +1,258 @@
+// Package protectedworker integrates one protected grant with the existing
+// GPU admission manager, simulator process and origin publication protocol.
+// It is not a scheduler or automatic recovery/release authority.
+package protectedworker
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
+	"github.com/mumax/3/cmd/mumax3-server/internal/gpubinding"
+	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
+	"github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
+)
+
+type Config struct {
+	Origin, OriginID, Worker, Credential string
+	Executable, WorkDir, SpoolDir, GUI, Cache string
+	ParentEnv []string
+	RequestTimeout, HeartbeatInterval time.Duration
+}
+
+type Result struct {
+	Token gpucontrol.Token
+	NoGrant bool
+	Child simprocess.Result
+	LogPath, ReportPath, ReceiptPath string
+	Published bool
+	Receipt origingrant.Record
+}
+
+type peerDescriptor struct {
+	Protocol, Address, OriginID, Worker string
+}
+type report struct {
+	Version int
+	Peer peerDescriptor
+	Request origingrant.Request
+	Job string
+	Child simprocess.Result
+	LogSHA256 string
+	LogBytes int64
+}
+
+func validHex(s string,n int)bool{
+	b,e:=hex.DecodeString(s)
+	return e==nil&&len(b)==n&&hex.EncodeToString(b)==s
+}
+
+func validate(cfg Config,b gpubinding.Binding)([]string,error){
+	host,port,e:=net.SplitHostPort(cfg.Origin)
+	n,pe:=strconv.Atoi(port)
+	if e!=nil||pe!=nil||n<=0||n>65535||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||
+		!validHex(cfg.OriginID,16)||!validHex(cfg.Credential,32)||cfg.Worker==""||
+		strings.TrimSpace(cfg.Worker)!=cfg.Worker||strings.IndexFunc(cfg.Worker,unicode.IsControl)>=0||
+		cfg.RequestTimeout<=0||cfg.HeartbeatInterval<=0||!filepath.IsAbs(cfg.Executable)||
+		!filepath.IsAbs(cfg.WorkDir)||!filepath.IsAbs(cfg.SpoolDir){
+		return nil,errors.New("invalid loopback worker configuration")
+	}
+	for _,dir:=range []string{cfg.WorkDir,cfg.SpoolDir}{
+		info,e:=os.Stat(dir);if e!=nil{return nil,e}
+		if !info.IsDir(){return nil,errors.New("worker directory required")}
+	}
+	return b.ChildEnv(cfg.ParentEnv)
+}
+
+type client struct {
+	cfg Config
+	http *http.Client
+}
+
+func(c client) call(route string,req origingrant.Request,exit *int)(origingrant.Record,error){
+	var out origingrant.Reply
+	body,e:=json.Marshal(origingrant.TerminalRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU,ExitStatus:exit})
+	if e!=nil{return origingrant.Record{},e}
+	// Grant/query have a smaller strict wire schema without ExitStatus.
+	if route=="grant"||route=="query"{
+		body,e=json.Marshal(origingrant.ClaimRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU})
+		if e!=nil{return origingrant.Record{},e}
+	}
+	u:=url.URL{Scheme:"http",Host:c.cfg.Origin,Path:"/gmag/v1/"+route}
+	r,e:=http.NewRequestWithContext(context.Background(),http.MethodPost,u.String(),bytes.NewReader(body))
+	if e!=nil{return origingrant.Record{},e}
+	r.Header.Set("Authorization","Bearer "+c.cfg.Credential)
+	r.Header.Set("Content-Type","application/json")
+	resp,e:=c.http.Do(r)
+	if e!=nil{return origingrant.Record{},e}
+	defer resp.Body.Close()
+	if resp.StatusCode!=200{return origingrant.Record{},fmt.Errorf("protected %s HTTP %d",route,resp.StatusCode)}
+	if resp.ContentLength<0&&len(resp.TransferEncoding)==0{return origingrant.Record{},errors.New("unframed protected response")}
+	data,e:=io.ReadAll(io.LimitReader(resp.Body,65537))
+	if e!=nil{return origingrant.Record{},e}
+	if len(data)>65536{return origingrant.Record{},errors.New("oversized protected response")}
+	d:=json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if e=d.Decode(&out);e!=nil{return origingrant.Record{},errors.New("invalid protected response")}
+	if e=d.Decode(new(any));e!=io.EOF{return origingrant.Record{},errors.New("extra protected response data")}
+	if out.OriginID!=req.OriginID||!out.Found||out.Record==nil||out.Record.Request!=req{
+		return origingrant.Record{},errors.New("protected response identity mismatch")
+	}
+	return *out.Record,nil
+}
+
+func noGrant(r origingrant.Record)bool{
+	return r.State==origingrant.NoGrant&&r.Job==""&&r.ExitStatus==-1&&r.HeartbeatNS==0&&r.Diagnostic==""&&r.Manifest==(origingrant.Manifest{})
+}
+func active(r origingrant.Record,job string)bool{
+	return r.State==origingrant.Active&&r.Job==job&&r.ExitStatus==-1&&r.Diagnostic==""&&r.Manifest==(origingrant.Manifest{})
+}
+func sealed(r origingrant.Record,job string,exit int)bool{
+	return r.State==origingrant.Sealed&&r.Job==job&&r.ExitStatus==exit&&r.HeartbeatNS>0&&r.Diagnostic==""&&
+		validHex(r.Manifest.SHA256,32)&&r.Manifest.Files>=0&&r.Manifest.Bytes>=0
+}
+
+// RunOnce is synchronous and never kills a child on disable or heartbeat loss.
+// A successful publication retains the GPU in Finishing until the separate
+// process-tree/release and terminal accounting contract is implemented.
+func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(result Result,err error){
+	result.Child.ExitCode=-1
+	if m==nil{return result,errors.New("manager required")}
+	env,err:=validate(cfg,b)
+	if err!=nil{return result,err}
+	var matches bool
+	for _,s:=range m.Snapshot(){if s.Identity.UUID==b.UUID&&s.Identity.Slot==b.Slot{matches=true;break}}
+	if !matches{return result,gpucontrol.ErrIdentity}
+	peer:=peerDescriptor{"protected-v1",cfg.Origin,cfg.OriginID,cfg.Worker}
+	peerJSON,err:=json.Marshal(peer)
+	if err!=nil{return result,err}
+	tr:=&http.Transport{DisableKeepAlives:true,Proxy:nil}
+	defer tr.CloseIdleConnections()
+	c:=client{cfg:cfg,http:&http.Client{Transport:tr,Timeout:cfg.RequestTimeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
+	token,err:=m.BeginClaim(b.UUID,string(peerJSON))
+	if err!=nil{return result,err}
+	result.Token=token
+	req:=origingrant.Request{OriginID:cfg.OriginID,OperationID:token.OperationID,Worker:cfg.Worker,GPU:b.UUID}
+	grant,err:=c.call("grant",req,nil)
+	if err!=nil{return result,errors.Join(err,m.ResolveClaim(token,gpucontrol.Ambiguous,""))}
+	if noGrant(grant){
+		err=m.ResolveClaim(token,gpucontrol.NoGrant,"")
+		result.NoGrant=err==nil
+		return result,err
+	}
+	_,_,scopeErr:=attemptfs.Scope(grant.Job,"prepare","")
+	if !active(grant,grant.Job)||grant.HeartbeatNS!=0||scopeErr!=nil{
+		return result,errors.Join(errors.New("invalid protected grant disposition"),m.ResolveClaim(token,gpucontrol.Ambiguous,""))
+	}
+	if err=m.ResolveClaim(token,gpucontrol.Granted,grant.Job);err!=nil{return result,err}
+	defer func(){
+		if err!=nil{
+			// Do not persist arbitrary HTTP response bodies or credentials.
+			err=errors.Join(err,m.MarkUncertain(token,"protected worker attempt incomplete"))
+		}
+	}()
+	if err=m.Start(token);err!=nil{return result,err}
+	prefix:=filepath.Join(cfg.SpoolDir,token.OperationID)
+	f,err:=os.OpenFile(prefix+".log",os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+	if err!=nil{return result,err}
+	result.LogPath=f.Name()
+	defer func(){if f!=nil{err=errors.Join(err,f.Sync(),f.Close())}}()
+	proxy,err:=attemptfs.Start(context.Background(),attemptfs.Config{
+		Origin:cfg.Origin,OriginID:cfg.OriginID,OperationID:token.OperationID,GPU:b.UUID,
+		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.RequestTimeout,
+	})
+	if err!=nil{return result,err}
+	proxyClosed:=false
+	closeProxy:=func()error{
+		if proxyClosed{return nil}
+		proxyClosed=true
+		ctx,cancel:=context.WithTimeout(context.Background(),cfg.RequestTimeout)
+		defer cancel()
+		return proxy.Shutdown(ctx)
+	}
+	defer func(){err=errors.Join(err,closeProxy())}()
+	heartbeat:=func()error{
+		r,e:=c.call("heartbeat",req,nil)
+		if e!=nil{return e}
+		if !active(r,grant.Job)||r.HeartbeatNS<=0{return errors.New("invalid heartbeat receipt")}
+		return nil
+	}
+	if err=heartbeat();err!=nil{return result,err}
+	stop:=make(chan struct{})
+	joined:=make(chan error,1)
+	go func(){
+		ticker:=time.NewTicker(cfg.HeartbeatInterval)
+		defer ticker.Stop()
+		for{
+			select{
+			case <-stop:joined<-nil;return
+			case <-ticker.C:
+				if e:=heartbeat();e!=nil{joined<-e;return}
+			}
+		}
+	}()
+	result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
+	close(stop)
+	hbErr:=<-joined
+	closeErr:=closeProxy()
+	logErr:=errors.Join(f.Sync(),f.Close())
+	f=nil
+	childErr:=err
+	if childErr==nil{err=m.Finish(token)}
+	// Keep the report even when a heartbeat or a transport request failed.
+	if logErr==nil&&!result.Child.StartedAt.IsZero(){
+		var h string
+		var n int64
+		h,n,logErr=hashFile(result.LogPath)
+		if logErr==nil{
+			logErr=writeJSON(prefix+".report.json",report{1,peer,req,grant.Job,result.Child,h,n})
+			if logErr==nil{result.ReportPath=prefix+".report.json"}
+		}
+	}
+	if err=errors.Join(err,childErr,hbErr,closeErr,logErr,proxy.Err());err!=nil{return result,err}
+	exit:=0
+	if result.Child.ExitCode!=0{exit=1}
+	seal,err:=c.call("seal",req,&exit)
+	if err!=nil{return result,err}
+	if !sealed(seal,grant.Job,exit){return result,errors.New("invalid protected seal receipt")}
+	done,err:=c.call("publish",req,nil)
+	if err!=nil{return result,err}
+	expected:=seal
+	expected.State=origingrant.Completed
+	if done!=expected{return result,errors.New("protected publication receipt mismatch")}
+	result.Receipt=done
+	if err=writeJSON(prefix+".receipt.json",done);err!=nil{return result,err}
+	result.ReceiptPath=prefix+".receipt.json"
+	result.Published=true
+	return result,nil
+}
+
+func hashFile(name string)(string,int64,error){
+	f,e:=os.Open(name);if e!=nil{return "",0,e}
+	h:=sha256.New()
+	n,e:=io.Copy(h,f)
+	return hex.EncodeToString(h.Sum(nil)),n,errors.Join(e,f.Close())
+}
+
+func writeJSON(name string,v any)error{
+	f,e:=os.OpenFile(name,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
+	if e!=nil{return e}
+	e=json.NewEncoder(f).Encode(v)
+	return errors.Join(e,f.Sync(),f.Close())
+}
