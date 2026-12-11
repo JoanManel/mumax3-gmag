@@ -1,9 +1,11 @@
 package attemptfs
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -124,4 +126,51 @@ func TestPublicationBeforeCopyAndAfterCopy(t *testing.T){
 func TestReceiptNameReserved(t *testing.T){
 	_,_,e:=Scope(job,"put",strings.TrimSuffix(job,".mx3")+".out/"+strings.ToUpper(receiptName))
 	if !errors.Is(e,ErrScope){t.Fatal(e)}
+}
+
+func TestPublicationCrashHelper(t *testing.T){
+	db:=os.Getenv("GMAG_PUBLICATION_CRASH_DB")
+	if db==""{return}
+	s:=Store{InputRoot:os.Getenv("GMAG_PUBLICATION_CRASH_ROOT"),StageRoot:os.Getenv("GMAG_PUBLICATION_CRASH_STAGE")}
+	l,e:=origingrant.Open(db,s.InputRoot);if e!=nil{t.Fatal(e)}
+	req:=origingrant.Request{OriginID:l.ID(),OperationID:op,Worker:"fixture",GPU:"GPU-11111111-1111-1111-1111-111111111111"}
+	r,found,e:=l.Lookup(req);if e!=nil||!found{t.Fatal(r,e)}
+	_,e=s.publish(l,r,func()error{os.Exit(19);return nil})
+	t.Fatal("crash boundary not reached",e)
+}
+
+func TestAbruptPublicationProcessExit(t *testing.T){
+	s,l,r,db:=publicationFixture(t,0)
+	if e:=l.Close();e!=nil{t.Fatal(e)}
+	cmd:=exec.Command(os.Args[0],"-test.run=^TestPublicationCrashHelper$")
+	cmd.Env=append(os.Environ(),"GMAG_PUBLICATION_CRASH_DB="+db,"GMAG_PUBLICATION_CRASH_ROOT="+s.InputRoot,"GMAG_PUBLICATION_CRASH_STAGE="+s.StageRoot)
+	b,e:=cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(e,&exit)||exit.ExitCode()!=19{t.Fatal(string(b),e)}
+	l,e=origingrant.Open(db,s.InputRoot);if e!=nil{t.Fatal(e)}
+	defer l.Close()
+	current,found,e:=l.Lookup(r.Request)
+	if e!=nil||!found||current.State!=origingrant.Installing{t.Fatal(current,e)}
+	final,e:=s.Publish(l,current)
+	if e!=nil||final.State!=origingrant.Completed{t.Fatal(final,e)}
+}
+
+func TestPublicationCompletionPersistenceFailure(t *testing.T){
+	s,l,r,db:=publicationFixture(t,0)
+	conn,e:=sql.Open("sqlite",db);if e!=nil{t.Fatal(e)}
+	_,e=conn.Exec("CREATE TRIGGER reject_complete BEFORE UPDATE ON grants WHEN NEW.state='completed' BEGIN SELECT RAISE(ABORT,'injected error'); END")
+	if e!=nil{_ = conn.Close();t.Fatal(e)}
+	if e=conn.Close();e!=nil{t.Fatal(e)}
+	_,e=s.Publish(l,r)
+	if !errors.Is(e,origingrant.ErrPersistence){t.Fatal(e)}
+	if _,e=os.Stat(filepath.Join(s.InputRoot,"user","nested","job.out","result.txt"));e!=nil{t.Fatal(e)}
+	if e=l.Close();!errors.Is(e,origingrant.ErrPersistence){t.Fatal(e)}
+	conn,e=sql.Open("sqlite",db);if e!=nil{t.Fatal(e)}
+	_,e=conn.Exec("DROP TRIGGER reject_complete")
+	if e!=nil{_ = conn.Close();t.Fatal(e)}
+	if e=conn.Close();e!=nil{t.Fatal(e)}
+	l,e=origingrant.Open(db,s.InputRoot);if e!=nil{t.Fatal(e)}
+	defer l.Close()
+	current,found,e:=l.Lookup(r.Request);if e!=nil||!found||current.State!=origingrant.Installing{t.Fatal(current,e)}
+	final,e:=s.Publish(l,current);if e!=nil||final.State!=origingrant.Completed{t.Fatal(final,e)}
 }
