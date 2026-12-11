@@ -25,26 +25,10 @@ func Open(path string, initialize bool) (*DB, error) {
 	}
 	path = filepath.Join(parent, filepath.Base(path))
 	lockPath := path + ".controller.lock"
-	if info, err := os.Lstat(lockPath); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, errors.New("invalid controller lock file")
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
+	lock, err := AcquireLock(lockPath)
+	if err != nil { return nil,err }
 	ok := false
-	defer func() {
-		if !ok {
-			_ = lock.Close()
-		}
-	}()
-	if err = lockFile(lock); err != nil {
-		return nil, err
-	}
+	defer func(){if !ok{_ = lock.Close()}}()
 	if initialize {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if err != nil {
@@ -109,3 +93,15 @@ func (s *DB) Close() error {
 	return errors.Join(s.SQL.Close(), s.lock.Close())
 }
 
+
+// AcquireLock holds a cooperating process lifetime lock on a persistent file.
+// Never remove the file while a process could still hold its lock.
+func AcquireLock(path string)(*os.File,error){
+	if info,err:=os.Lstat(path);err==nil{
+		if !info.Mode().IsRegular(){return nil,errors.New("invalid lifetime lock file")}
+	}else if !os.IsNotExist(err){return nil,err}
+	f,err:=os.OpenFile(path,os.O_CREATE|os.O_RDWR,0600)
+	if err!=nil{return nil,err}
+	if err=lockFile(f);err!=nil{_ = f.Close();return nil,err}
+	return f,nil
+}
