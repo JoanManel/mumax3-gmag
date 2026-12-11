@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpubinding"
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+	"github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
 )
 
 type Config struct {
@@ -121,29 +121,17 @@ func Execute(m *gpucontrol.DurableManager, token gpucontrol.Token, binding gpubi
 			}
 		}
 	}()
-	cmd:=exec.Command(cfg.Executable,"-gpu=0","-http="+cfg.GUI,"-cache="+cfg.Cache,"-f=0",u.String())
-	cmd.Dir=cfg.WorkDir
-	cmd.Env=env
-	cmd.Stdout=f
-	cmd.Stderr=f
-	startErr:=cmd.Start()
-	var waitErr error
-	if startErr==nil{waitErr=cmd.Wait()}
+	child,childErr:=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,u.String(),env,f)
 	elapsed:=time.Since(localStart)
 	var hbErr error
 	heartbeatJoined:=false
 	joinHeartbeat:=func(){if !heartbeatJoined{close(stop);hbErr=<-joined;heartbeatJoined=true}}
 	defer joinHeartbeat()
-	if startErr!=nil{joinHeartbeat();return result,errors.Join(startErr,hbErr)}
-	if cmd.ProcessState==nil||!cmd.ProcessState.Exited()||cmd.ProcessState.ExitCode()<0{joinHeartbeat();return result,errors.Join(errors.New("no normal child exit"),waitErr,hbErr)}
-	result.ExitCode=cmd.ProcessState.ExitCode()
+	if childErr!=nil{joinHeartbeat();return result,errors.Join(childErr,hbErr)}
+	result.ExitCode=child.ExitCode
 	if err=m.Finish(token);err!=nil{return result,err}
 	if err=errors.Join(f.Sync(),f.Close());err!=nil{f=nil;return result,err}
 	f=nil
-	if waitErr!=nil{
-		var exitErr *exec.ExitError
-		if !errors.As(waitErr,&exitErr){return result,waitErr}
-	}
 	// A clean simulator exit is not an independent validation of its results.
 	logFile,err:=os.Open(result.Spool)
 	if err!=nil{return result,err}
