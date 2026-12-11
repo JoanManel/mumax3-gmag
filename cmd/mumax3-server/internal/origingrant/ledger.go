@@ -228,3 +228,28 @@ func(l *Ledger) Close()error{
 	l.closed=true
 	return errors.Join(l.fault,l.conn.Close())
 }
+
+// Reservations returns a copy of the durable path reservations for queue
+// projection. No-grant requests have no path. Errors must block selection.
+func(l *Ledger) Reservations()(map[string]State,error){
+	l.mu.Lock();defer l.mu.Unlock()
+	if l.closed||l.fault!=nil{return nil,ErrPersistence}
+	rows,e:=l.conn.SQL.Query("SELECT job_path,job_key,state FROM grants WHERE job_path IS NOT NULL")
+	if e!=nil{return nil,l.fail(e)}
+	defer rows.Close()
+	out:=map[string]State{}
+	for rows.Next(){
+		var job,key string
+		var state State
+		if e=rows.Scan(&job,&key,&state);e!=nil{return nil,l.fail(e)}
+		k,e:=jobKey(job)
+		if e!=nil||k!=key||(state!=Active&&state!=Uncertain&&state!=Completed){return nil,l.fail(ErrState)}
+		if _,ok:=out[key];ok{return nil,l.fail(ErrState)}
+		out[key]=state
+	}
+	if e=rows.Err();e!=nil{return nil,l.fail(e)}
+	return out,nil
+}
+
+// PathKey applies the same conservative reservation identity as Decide.
+func PathKey(job string)(string,error){return jobKey(job)}
