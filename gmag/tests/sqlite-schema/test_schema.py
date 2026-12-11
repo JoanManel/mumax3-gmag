@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 
-SCHEMA = pathlib.Path(__file__).with_name('schema.sql').read_text(encoding='utf-8')
+SCHEMA = (pathlib.Path(__file__).resolve().parents[3] / 'cmd/mumax3-server/internal/gpucontrol/schema.sql').read_text(encoding='utf-8')
 
 
 def connect(path):
@@ -24,7 +24,8 @@ class SchemaTests(unittest.TestCase):
         self.path = pathlib.Path(self.tmp.name) / 'state.sqlite3'
         self.db = connect(self.path)
         self.db.executescript('BEGIN;\n' + SCHEMA + '\nCOMMIT;')
-        self.db.execute('INSERT INTO metadata VALUES (1, 1, ?, 0)', (uuid.uuid4().hex,))
+        self.db.execute('INSERT INTO metadata VALUES (1, 1, ?, 0, 0, 0, 0)', (uuid.uuid4().hex,))
+        self.sequence = 0
         self.db.executemany('INSERT INTO gpus(uuid,ordinal) VALUES (?,?)', [('GPU-a',0),('GPU-b',1)])
 
     def tearDown(self):
@@ -32,7 +33,8 @@ class SchemaTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def claim(self, gpu='GPU-a', token='operation-a'):
-        self.db.execute("INSERT INTO operations(gpu_uuid,operation_id,phase,peer) VALUES (?,?,'claiming','peer-a')", (gpu,token))
+        self.sequence += 1
+        self.db.execute("INSERT INTO operations(gpu_uuid,operation_id,sequence,phase,peer) VALUES (?,?,?,'claiming','peer-a')", (gpu,token,self.sequence))
 
     def test_inventory_and_defaults(self):
         self.assertEqual(self.db.execute('SELECT logically_eligible,logically_drained FROM gpu_status ORDER BY uuid').fetchall(), [(0,1),(0,1)])

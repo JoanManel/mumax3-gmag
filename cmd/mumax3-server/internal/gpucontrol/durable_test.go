@@ -164,6 +164,13 @@ func TestCrashHelper(t *testing.T) {
     _,err=m.BeginClaim("GPU-a","peer")
     require(t,err)
     require(t,m.SetEnabled("GPU-b",true))
+    // Leave an actual SQLite write transaction uncommitted at process death.
+    tx,err:=m.store.db.Begin()
+    require(t,err)
+    _,err=tx.Exec("UPDATE gpus SET enabled=0")
+    require(t,err)
+    _,err=tx.Exec("UPDATE metadata SET revision=revision+1")
+    require(t,err)
     fmt.Println("GMAG_READY")
     var b [1]byte
     // Remain alive until killed by the parent test; do not close the manager.
@@ -201,7 +208,7 @@ func TestAbruptProcessDeathAndLifetimeLock(t *testing.T) {
     m,err:=Open(path,ids)
     require(t,err)
     s:=m.Snapshot()
-    if !s[0].Uncertain || s[0].Token.OperationID=="" || !s[0].RecoveryRequired || !s[1].RecoveryRequired || s[1].Eligible() || s[1].Drained() { t.Fatal(s) }
+    if !s[0].Enabled || !s[1].Enabled || !s[0].Uncertain || s[0].Token.OperationID=="" || !s[0].RecoveryRequired || !s[1].RecoveryRequired || s[1].Eligible() || s[1].Drained() { t.Fatal(s) }
     _,err=m.BeginClaim("GPU-b","peer")
     expect(t,err,ErrBlocked)
     require(t,m.Close())
