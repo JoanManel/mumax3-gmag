@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type Proxy struct {
 	transport *http.Transport
 	client *http.Client
 	base string
+	failed atomic.Bool
 }
 
 // Start prepares one exclusive staging directory before returning a local
@@ -38,9 +40,9 @@ func Start(ctx context.Context,cfg Config)(*Proxy,error){
 	p:=&Proxy{cfg:cfg,transport:tr,client:&http.Client{Transport:tr,Timeout:cfg.Timeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
 	resp,e:=p.call(ctx,"prepare","","",nil,0)
 	if e!=nil{tr.CloseIdleConnections();return nil,errors.New("attempt preparation uncertain")}
-	_,readErr:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
+	n,readErr:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
 	closeErr:=resp.Body.Close()
-	if resp.StatusCode!=http.StatusOK||readErr!=nil||closeErr!=nil{tr.CloseIdleConnections();return nil,errors.New("attempt preparation rejected or uncertain")}
+	if resp.StatusCode!=http.StatusOK||n!=0||readErr!=nil||closeErr!=nil||(resp.ContentLength<0&&len(resp.TransferEncoding)==0){tr.CloseIdleConnections();return nil,errors.New("attempt preparation rejected or uncertain")}
 	l,e:=net.Listen("tcp4","127.0.0.1:0")
 	if e!=nil{tr.CloseIdleConnections();return nil,e}
 	p.base="http://"+l.Addr().String()
@@ -81,14 +83,22 @@ func(p *Proxy) call(ctx context.Context,action,name,size string,body io.Reader,l
 
 func(p *Proxy) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	action,name,size,e:=ParseHTTPFS(r,p.cfg.Job)
-	if e!=nil{http.Error(w,"file operation outside scope",403);return}
+	if e!=nil{p.failed.Store(true);http.Error(w,"file operation outside scope",403);return}
 	resp,e:=p.call(r.Context(),action,name,size,r.Body,r.ContentLength)
-	if e!=nil{http.Error(w,"origin file transport failed",502);return}
+	if e!=nil{p.failed.Store(true);http.Error(w,"origin file transport failed",502);return}
 	defer resp.Body.Close()
+	if resp.StatusCode!=http.StatusOK||(resp.ContentLength<0&&len(resp.TransferEncoding)==0){p.failed.Store(true)}
 	if resp.ContentLength>=0{w.Header().Set("Content-Length",strconv.FormatInt(resp.ContentLength,10))}
 	if ct:=resp.Header.Get("Content-Type");ct!=""{w.Header().Set("Content-Type",ct)}
 	w.Header().Set("Cache-Control","no-store")
 	w.WriteHeader(resp.StatusCode)
 	n,e:=io.Copy(w,resp.Body)
-	if e!=nil||(resp.ContentLength>=0&&n!=resp.ContentLength){panic(http.ErrAbortHandler)}
+	if e!=nil||(resp.ContentLength>=0&&n!=resp.ContentLength){p.failed.Store(true);panic(http.ErrAbortHandler)}
+}
+
+// Err reports any rejected or failed proxied request observed during the
+// attempt. A clean process exit cannot erase transport failures.
+func(p *Proxy) Err()error{
+ if p.failed.Load(){return errors.New("attempt proxy observed a failed request")}
+ return nil
 }
