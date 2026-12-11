@@ -212,7 +212,7 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal",attemptfs.Route:
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
@@ -222,7 +222,7 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveFile(w,r,worker);return
 	}
-	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"{
+	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"||r.URL.Path=="/gmag/v1/publish"{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveTerminal(w,r,worker);return
 	}
@@ -339,6 +339,12 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 	rec,found,e=p.ledger.Lookup(req)
 	if e!=nil{p.replyError(w,e);return}
 	if !found{http.Error(w,"unknown grant",409);return}
+	if r.URL.Path=="/gmag/v1/publish"{
+		if rec.State!=origingrant.Sealed&&rec.State!=origingrant.Installing&&rec.State!=origingrant.Completed{http.Error(w,"sealed grant required",409);return}
+		rec,e=p.files.Publish(p.ledger,rec)
+		if e!=nil{http.Error(w,"publication incomplete; evidence retained",503);return}
+		sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec});return
+	}
 	if seal&&rec.State==origingrant.Sealed{
 		if rec.ExitStatus!=*in.ExitStatus{http.Error(w,"conflicting seal",409);return}
 		sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec});return
