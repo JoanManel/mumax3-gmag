@@ -169,3 +169,42 @@ func TestAbruptOriginDeath(t *testing.T){
 	if r.State!=NoGrant||r.Job!=""{t.Fatal(r)}
 	_,e=l.Decide(request(l,3),"user/job.mx3");expect(t,e,ErrReserved)
 }
+
+func TestHeartbeatAndSeal(t *testing.T){
+	l,db,root:=fixture(t)
+	req:=request(l,1)
+	_,e:=l.Decide(req,"user/job.mx3");check(t,e)
+	b,e:=l.Heartbeat(req);check(t,e)
+	if b.HeartbeatNS<=0||b.State!=Active{t.Fatal(b)}
+	other:=req;other.Worker="other"
+	_,e=l.Heartbeat(other);expect(t,e,ErrIdentity)
+	manifest:=Manifest{SHA256:strings.Repeat("a",64),Files:2,Bytes:17}
+	r,e:=l.Seal(req,"user/job.mx3",0,manifest);check(t,e)
+	if r.State!=Sealed||r.ExitStatus!=0||r.Manifest!=manifest||r.HeartbeatNS!=b.HeartbeatNS{t.Fatal(r)}
+	again,e:=l.Seal(req,"user/job.mx3",0,manifest);check(t,e)
+	if r!=again{t.Fatal(r,again)}
+	_,e=l.Seal(req,"user/job.mx3",1,manifest);expect(t,e,ErrState)
+	manifest.Bytes++
+	_,e=l.Seal(req,"user/job.mx3",0,manifest);expect(t,e,ErrState)
+	_,e=l.Heartbeat(req);expect(t,e,ErrState)
+	_,e=l.RecordCompletion(req,"user/job.mx3",0);expect(t,e,ErrState)
+	_,e=l.Decide(request(l,2),"user/job.mx3");expect(t,e,ErrReserved)
+	check(t,l.Close())
+	l,e=Open(db,root);check(t,e);defer l.Close()
+	after,found,e:=l.Lookup(req);check(t,e)
+	if !found||after!=r{t.Fatal(after,r)}
+	reservations,e:=l.Reservations();check(t,e)
+	if reservations["user/job.mx3"]!=Sealed{t.Fatal(reservations)}
+}
+func TestSealPersistenceFailure(t *testing.T){
+	l,db,root:=fixture(t)
+	req:=request(l,1)
+	_,e:=l.Decide(req,"user/job.mx3");check(t,e)
+	_,e=l.conn.SQL.Exec("CREATE TRIGGER reject_seal BEFORE UPDATE ON grants WHEN NEW.state='sealed' BEGIN SELECT RAISE(ABORT,'injected error'); END");check(t,e)
+	_,e=l.Seal(req,"user/job.mx3",0,Manifest{SHA256:strings.Repeat("a",64)});expect(t,e,ErrPersistence)
+	_,_,e=l.Lookup(req);expect(t,e,ErrPersistence)
+	expect(t,l.Close(),ErrPersistence)
+	l,e=Open(db,root);check(t,e);defer l.Close()
+	r,found,e:=l.Lookup(req);check(t,e)
+	if !found||r.State!=Uncertain||r.Manifest.SHA256!=""{t.Fatal(r)}
+}
