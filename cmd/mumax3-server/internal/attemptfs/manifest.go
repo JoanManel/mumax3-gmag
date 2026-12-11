@@ -28,6 +28,11 @@ func(s Store) Manifest(job,op string)(origingrant.Manifest,error){
 	if !info.IsDir(){return result,ErrScope}
 	root,e:=staging.OpenRoot(op);if e!=nil{return result,e}
 	defer root.Close()
+	return manifestRoot(root,job,false)
+}
+
+func manifestRoot(root *os.Root,job string,published bool)(origingrant.Manifest,error){
+	var result origingrant.Manifest
 	h:=sha256.New()
 	_,_=io.WriteString(h,"GMAG-MANIFEST-V1\n")
 	enc:=json.NewEncoder(h)
@@ -37,9 +42,10 @@ func(s Store) Manifest(job,op string)(origingrant.Manifest,error){
 	}
 	seen:=map[string]bool{}
 	out:=strings.TrimSuffix(job,".mx3")+".out/"
-	e=fs.WalkDir(root.FS(),".",func(name string,d fs.DirEntry,err error)error{
+	e:=fs.WalkDir(root.FS(),".",func(name string,d fs.DirEntry,err error)error{
 		if err!=nil{return err}
 		if name=="."{return nil}
+		if published&&(name=="exitstatus"||name==receiptName){if d.IsDir(){return ErrScope};return nil}
 		if _,_,err=Scope(job,"read",out+name);err!=nil{return err}
 		key:=strings.ToLower(name)
 		if seen[key]{return ErrConflict}
