@@ -210,6 +210,22 @@ func TestHostedProtectedOrigin(t *testing.T){
 	noNew:=call("POST","/gmag/v1/grant",testWorker,req(5),200)
 	if noNew.Record==nil||noNew.Record.State!=origingrant.NoGrant{t.Fatal(noNew)}
 	t.Log("durable seal: heartbeat, exact manifest receipt, replay, restart and write rejection verified")
+	call("POST","/gmag/v1/publish",testOther,req(4),409)
+	call("POST","/gmag/v1/publish",testAdmin,req(4),403)
+	call("POST","/gmag/v1/publish",testWorker,req(1),409)
+	published:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
+	if published.Record==nil||published.Record.State!=origingrant.Completed||published.Record.Manifest!=sealed.Record.Manifest{t.Fatal(published)}
+	again:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
+	if again.Record==nil||*again.Record!=*published.Record{t.Fatal(again)}
+	finalOut:=filepath.Join(root,"user","nested","c.out")
+	for name,want:=range map[string]string{"table.txt":"row1\nrow2\n","exitstatus":"0"}{
+		b,e:=os.ReadFile(filepath.Join(finalOut,name));if e!=nil||string(b)!=want{t.Fatal(name,string(b),e)}
+	}
+	if b,e:=os.ReadFile(filepath.Join(finalOut,"mock-result.txt"));e!=nil||!strings.Contains(string(b),"SYNTHETIC TEST ONLY"){t.Fatal(string(b),e)}
+	if _,e:=os.Stat(filepath.Join(stage,"mock-result.txt"));e!=nil{t.Fatal(e)}
+	fileCall(testWorker,req(4),"put","user/nested/c.out/table.txt",409)
+	t.Log("publication: real protected origin installed verified .out, retained staging and rejected late writes")
+
 
 	// Interrupt an actual origin file upload with a body shorter than
 	// Content-Length. The origin must persist uncertainty, not just error.
@@ -243,12 +259,14 @@ func TestHostedProtectedOrigin(t *testing.T){
 	if afterFault.Record==nil||*afterFault.Record!=*uncertain.Record{t.Fatal(afterFault)}
 	fileCall(testWorker,req(6),"read",faultGrant.Record.Job,409)
 	t.Log("interrupted actual upload: partial bytes retained and persistent uncertainty verified after restart")
+	afterPublish:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
+	if afterPublish.Record==nil||*afterPublish.Record!=*published.Record{t.Fatal(afterPublish)}
 
 	if data,e=os.ReadFile(filepath.Join(root,"user","nested","c.mx3"));e!=nil||!strings.Contains(string(data),"synthetic fixture"){t.Fatal(string(data),e)}
 	t.Log("attempt transport: actual mock, checked append, isolated staging, scope/auth rejection and restart denial verified")
 	b,e:=os.ReadFile(sentinel)
 	if e!=nil||string(b)!="preserve"{t.Fatal(string(b),e)}
-	for _,name:=range []string{"a.out","b.out","c.out","d.out"}{
+	for _,name:=range []string{"a.out","b.out","d.out"}{
 		if _,e:=os.Stat(filepath.Join(root,"user","nested",name));!os.IsNotExist(e){t.Fatal("unexpected output",name,e)}
 	}
 	t.Log("protected origin: authenticated durable claims, reload/restart exclusion, legacy route rejection, root lock and marker verified")
