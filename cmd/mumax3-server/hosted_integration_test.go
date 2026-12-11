@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +109,7 @@ func writeJob(t *testing.T,root,name string) {
 	if err:=os.WriteFile(filepath.Join(dir,name),[]byte("// synthetic fixture, not evaluated\n"),0600);err!=nil{t.Fatal(err)}
 }
 
-func TestHostedNativeOriginClaim(t *testing.T) {
+func TestHostedCanonicalOriginClaim(t *testing.T) {
 	server,mock:=hostedBinaries(t)
 	root:=t.TempDir()
 	writeJob(t,root,"a.mx3")
@@ -119,9 +118,9 @@ func TestHostedNativeOriginClaim(t *testing.T) {
 	addr:=launchHosted(t,server,mock,root,port,port,"","")
 	body,err:=request("POST",addr,"/do/GiveJob/127.0.0.1:12345")
 	if err!=nil{t.Fatal(err)}
-	want:=addr+"/"+filepath.Join("user","nested","a.mx3")
-	if body!=want{t.Fatalf("native origin ID %q, want %q",body,want)}
-	t.Logf("observed native origin ID: %q",body)
+	want:=addr+"/user/nested/a.mx3"
+	if body!=want{t.Fatalf("canonical origin ID %q, want %q",body,want)}
+	t.Logf("observed canonical origin ID: %q",body)
 	m,err:=gpucontrol.Initialize(filepath.Join(t.TempDir(),"state.sqlite3"),[]gpucontrol.Identity{{UUID:fixtureGPU,Slot:0}})
 	if err!=nil{t.Fatal(err)}
 	defer m.Close()
@@ -129,19 +128,14 @@ func TestHostedNativeOriginClaim(t *testing.T) {
 	c,err:=claimrpc.New(m,2*time.Second)
 	if err!=nil{t.Fatal(err)}
 	r,err:=c.Claim(context.Background(),fixtureGPU,addr,"127.0.0.1:12345")
-	if runtime.GOOS=="windows" {
-		if err==nil||r.Outcome!=gpucontrol.Ambiguous||!m.Snapshot()[0].Uncertain{t.Fatal(r,err,m.Snapshot())}
-		t.Log("confirmed native Windows backslash ID is rejected and retained as uncertain")
-	} else {
-		if err!=nil||r.Outcome!=gpucontrol.Granted||r.JobID!=addr+"/user/nested/b.mx3"{t.Fatal(r,err,m.Snapshot())}
-		t.Log("guarded POST claim accepted by original queue/RPC handler")
-	}
+	if err!=nil||r.Outcome!=gpucontrol.Granted||r.JobID!=addr+"/user/nested/b.mx3"{t.Fatal(r,err,m.Snapshot())}
+	if m.Snapshot()[0].JobID!=r.JobID{t.Fatal("grant not retained")}
+	t.Log("guarded POST claim accepted by original queue/RPC handler")
 	body,err=request("POST",addr,"/do/GiveJob/127.0.0.1:12345")
 	if err!=nil||body!=""{t.Fatal(body,err)}
 }
 
 func TestHostedTwoNodeExecution(t *testing.T) {
-	if runtime.GOOS=="windows"{t.Skip("native Windows path baseline must be corrected first")}
 	server,mock:=hostedBinaries(t)
 	origin,compute,barrier:=t.TempDir(),t.TempDir(),t.TempDir()
 	writeJob(t,origin,"job.mx3")
