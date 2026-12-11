@@ -13,13 +13,16 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
+	"github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
 	"github.com/mumax/3/cmd/mumax3-server/internal/localdb"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
 )
@@ -44,6 +47,8 @@ type originCredentials struct {
 type protectedOrigin struct {
 	ledger *origingrant.Ledger
 	creds originCredentials
+	files attemptfs.Store
+	fileLocks sync.Map // operation ID -> *sync.Mutex
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -122,7 +127,13 @@ func openProtected(root,dbPath,credentialPath string,initialize bool)(*protected
 		l,e=origingrant.Open(dbPath,root);if e!=nil{return nil,e}
 		if l.ID()!=binding.OriginID{_ = l.Close();return nil,errors.New("origin identity mismatch")}
 	}
-	p:=&protectedOrigin{ledger:l,creds:creds}
+	stage:=dbPath+".attempts"
+	if initialize{
+		if e=os.Mkdir(stage,0700);e!=nil{_ = l.Close();return nil,e}
+	}
+	info,e:=os.Lstat(stage)
+	if e!=nil||!info.IsDir()||info.Mode()&os.ModeSymlink!=0{_ = l.Close();return nil,errors.New("invalid or missing private attempt staging directory")}
+	p:=&protectedOrigin{ledger:l,creds:creds,files:attemptfs.Store{InputRoot:root,StageRoot:stage}}
 	WLock()
 	e=p.reload()
 	WUnlock()
@@ -201,12 +212,16 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload":
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
 	worker,admin,ok:=p.authenticate(r)
 	if !ok{http.Error(w,"unauthorized",401);return}
+	if r.URL.Path==attemptfs.Route{
+		if admin{http.Error(w,"worker credential required",403);return}
+		p.serveFile(w,r,worker);return
+	}
 	WLock();defer WUnlock()
 	if r.URL.Path=="/gmag/v1/status"{
 		if _,e:=p.ledger.Reservations();e!=nil{http.Error(w,"origin unavailable",503);return}
@@ -261,4 +276,39 @@ func runProtected(root string)error{
 	s:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
 	fmt.Println("protected origin listening",thisAddr)
 	return s.ListenAndServe()
+}
+
+func(p *protectedOrigin) serveFile(w http.ResponseWriter,r *http.Request,worker string){
+	req:=origingrant.Request{OriginID:r.Header.Get(attemptfs.OriginHeader),OperationID:r.Header.Get(attemptfs.OperationHeader),GPU:r.Header.Get(attemptfs.GPUHeader),Worker:worker}
+	rec,found,e:=p.ledger.Lookup(req)
+	if e!=nil{p.replyError(w,e);return}
+	if !found||rec.State!=origingrant.Active{http.Error(w,"active grant required",409);return}
+	// Recheck after acquiring the per-attempt lock. No global queue lock is
+	// held while streaming results. Future finalization must share this lock.
+	v,_:=p.fileLocks.LoadOrStore(req.OperationID,&sync.Mutex{})
+	lock:=v.(*sync.Mutex)
+	lock.Lock();defer lock.Unlock()
+	rec,found,e=p.ledger.Lookup(req)
+	if e!=nil{p.replyError(w,e);return}
+	if !found||rec.State!=origingrant.Active{http.Error(w,"active grant required",409);return}
+	q,e:=url.ParseQuery(r.URL.RawQuery)
+	if e!=nil{http.Error(w,"invalid file request",400);return}
+	for k,values:=range q{
+		if (k!="action"&&k!="path"&&k!="size")||len(values)!=1{http.Error(w,"invalid file request",400);return}
+	}
+	if q.Get("action")==""{http.Error(w,"invalid file request",400);return}
+	w.Header().Set("Cache-Control","no-store")
+	dirty,e:=p.files.Do(w,r,rec.Job,req.OperationID,q.Get("action"),q.Get("path"),q.Get("size"))
+	if e==nil{return}
+	if dirty{
+		_,markErr:=p.ledger.MarkUncertain(req,rec.Job,"attempt file mutation failed")
+		if markErr!=nil{http.Error(w,"attempt persistence unavailable",503);return}
+		http.Error(w,"attempt write uncertain",503);return
+	}
+	switch{
+	case errors.Is(e,attemptfs.ErrScope):http.Error(w,"file operation outside scope",403)
+	case errors.Is(e,attemptfs.ErrConflict):http.Error(w,"attempt file conflict",409)
+	case os.IsNotExist(e):http.Error(w,"file not found",404)
+	default:http.Error(w,"attempt file operation failed",500)
+	}
 }
