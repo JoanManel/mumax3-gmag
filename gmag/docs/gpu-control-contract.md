@@ -1,0 +1,23 @@
+# GPU control contract v0.1
+
+Design proposal, 2026-12-11. Not implemented yet.
+
+## Model
+Identity: stable physical UUID, observed effective CUDA ordinal and inventory generation. Desired state: enabled/disabled. Activity: idle, claiming, running, finishing; certainty: known/uncertain. Effective eligibility for a new claim: enabled, idle, known, verified identity, no live operation and available persistence. Draining is a derived condition (disabled with activity or uncertainty), not a kill command. Drained state: disabled, idle, known, no outstanding claim or owned process; this alone does not establish physical availability against other applications.
+
+## Invariants and transitions
+- One compute grant per GPU in v0.1; identify each operation with a non-reusable token/generation. Late results cannot release a different token.
+- Enable/disable are idempotent. Serialize changes with claim admission. Accept disable only after persisting intent and closing admission to new claims; do not wait for jobs to finish before responding accepted. Report effective state and whether drained.
+- Linearization: a claim obtains a token under mutual exclusion before starting I/O. After disable, grant no new tokens and start no new GiveJob RPCs (revalidate between peers as well); a claim initiated before the change remains in flight until resolved. Do not hold the lock during network I/O, execution or waiting; do not initiate a new claim with a stale token. Integration must specify the atomic handoff point to the transport.
+- If GiveJob returns a valid identifier, retain it and complete the accepted job even if disable arrived in the meantime; do not silently discard the identifier. A valid empty response received successfully means no grant; stop searching when permission is absent. Distinguish proven pre-send failures from timeouts, truncated responses and ambiguous errors. Do not treat the latter as empty responses.
+- Uncertainty: when a legacy peer may have granted a job but its ID is unknown, retain the GPU and record the peer, token and phase. Do not claim another job or declare drained on timeout. Reconcile only with authoritative evidence from the originating node and absence of a local process, or explicit documented intervention; investigate what evidence is obtainable with the legacy protocol. If certainty cannot be established, retain the block. Do not requeue jobs or delete outputs by inference.
+- Running/finishing: do not automatically cancel an active simulation. Retain the token until process exit and consistent finalization/notification; publication errors with uncertain state remain blocked. On completion, return to idle with the current desired permission. Enabling during draining neither interrupts a job nor resolves uncertainty.
+- Persist desired state and the operation journal before external effects; if persistence fails, do not acknowledge the change or start new work. Atomic/recoverable writes with validated Linux/Windows semantics. At startup, load and validate state; no implicit enablement of new, missing, duplicate UUIDs or devices without reliable mapping. Missing/corrupt state: block compute with diagnostics, keep queue/files available. Explicit first initialization. Unclosed operations: uncertain until reconciled, do not automatically resume the token. Do not assume restart has eliminated child processes.
+- Loss of external coordinator: retain last durable local permission, no new automatic handover. Manual local control remains possible. Do not infer universal physical reservation.
+- Drain all: apply intent to the entire known inventory in one logical transaction; report per-GPU state and declare global drained only when every GPU is verified. Queue, RPC and file services remain operational.
+
+## Proposed interface (names not final)
+Status: inventory, desired, activity, certainty, token/ID when present, drained, diagnostics, generation. Enable(uuid), Disable(uuid), DrainAll(), Reconcile(...). Responses distinguish persisted intent, admission effect and actual completion. Separate authenticated HTTP control, POST mutations, replay protection through idempotency/generation, no credentials in URLs. UI shows only returned evidence; it does not simulate success. Reconcile requires a separate design before API implementation.
+
+## Review gate
+Before integrating compute.go: define the Go contract, implement deterministic race tests and run the race detector when available; check RPC/Watchdog semantics. Do not claim global duplicate prevention for the legacy protocol. Compatibility and recovery under network partitions are validation requirements, not resolved issues.
