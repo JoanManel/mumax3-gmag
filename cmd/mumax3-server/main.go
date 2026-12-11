@@ -18,6 +18,7 @@ import (
 )
 
 var (
+	flag_listenOnly = flag.Bool("listen-only", false, "Listen only on the explicit -l address; do not bind additional interfaces")
 	flag_addr     = flag.String("l", ":35360", "Listen and serve at this network address")
 	flag_scan     = flag.String("scan", "192.168.0.1-128", "Scan these IP address for other servers")
 	flag_ports    = flag.String("ports", "35360-35361", "Scan these ports for other servers")
@@ -56,7 +57,15 @@ func main() {
 	IPs = parseIPs()
 	MinPort, MaxPort = parsePorts()
 
-	thisAddr = canonicalAddr(*flag_addr, IPs)
+	if *flag_listenOnly {
+		host, port, err := net.SplitHostPort(*flag_addr)
+		if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() || port == "" || port == "0" {
+			log.Fatal("-listen-only requires an explicit non-wildcard IP and nonzero port")
+		}
+		thisAddr = *flag_addr
+	} else {
+		thisAddr = canonicalAddr(*flag_addr, IPs)
+	}
 	var err error
 	thisHost, _, err = net.SplitHostPort(thisAddr)
 	util.FatalErr(err)
@@ -71,6 +80,11 @@ func main() {
 	// Listen and serve on all interfaces
 	go func() {
 		log.Println("serving at", thisAddr)
+
+		if *flag_listenOnly {
+			Fatal(http.ListenAndServe(thisAddr, nil))
+			return
+		}
 
 		// Resolve the IPs for thisHost
 		thisIP, err := net.LookupHost(thisHost)
