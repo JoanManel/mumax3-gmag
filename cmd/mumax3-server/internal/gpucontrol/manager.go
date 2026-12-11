@@ -2,6 +2,8 @@
 package gpucontrol
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"math"
 	"sort"
@@ -39,10 +41,11 @@ type Identity struct {
 	Ordinal int
 }
 
-// Token is unique within one Manager lifetime; durable generations are pending.
+// Token includes a fresh random operation identity, independent of stored sequence.
 type Token struct {
 	UUID     string
 	Sequence uint64
+	OperationID string
 }
 type Status struct {
 	Identity   Identity
@@ -129,8 +132,12 @@ func (m *Manager) BeginClaim(uuid, peer string) (Token, error) {
 	if !s.Eligible() || m.sequence == math.MaxUint64 {
 		return Token{}, ErrBlocked
 	}
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return Token{}, err
+	}
 	m.sequence++
-	s.Token = Token{UUID: uuid, Sequence: m.sequence}
+	s.Token = Token{UUID: uuid, Sequence: m.sequence, OperationID: hex.EncodeToString(random[:])}
 	s.Activity = Claiming
 	s.Peer = peer
 	m.devices[uuid] = s
