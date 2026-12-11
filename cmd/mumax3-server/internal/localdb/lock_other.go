@@ -1,6 +1,6 @@
 //go:build !linux && !windows
 
-package gpucontrol
+package localdb
 
 import (
 	"errors"

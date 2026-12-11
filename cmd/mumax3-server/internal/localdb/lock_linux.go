@@ -1,4 +1,4 @@
-package gpucontrol
+package localdb
 
 import (
 	"golang.org/x/sys/unix"
