@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/localdb"
@@ -36,6 +37,7 @@ const (
 	Active State="active"
 	Uncertain State="uncertain"
 	Completed State="completed"
+	Sealed State="sealed"
 )
 
 type Request struct {
@@ -48,6 +50,8 @@ type Record struct {
 	State State
 	ExitStatus int // -1 when no terminal disposition exists
 	Diagnostic string
+	HeartbeatNS int64
+	Manifest Manifest
 }
 
 type Ledger struct {
@@ -106,7 +110,7 @@ func open(db,root string,initialize bool)(*Ledger,error){
 		tx,e:=conn.SQL.Begin();if e!=nil{return nil,e}
 		defer tx.Rollback()
 		if _,e=tx.Exec(schema);e!=nil{return nil,e}
-		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,1,?,?)",id,root);e!=nil{return nil,e}
+		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,2,?,?)",id,root);e!=nil{return nil,e}
 		if e=tx.Commit();e!=nil{return nil,e}
 	}else{
 		var version,count int
@@ -114,7 +118,7 @@ func open(db,root string,initialize bool)(*Ledger,error){
 		if e=conn.SQL.QueryRow("PRAGMA quick_check").Scan(&check);e!=nil||check!="ok"{return nil,fmt.Errorf("%w: integrity check %q: %v",ErrPersistence,check,e)}
 		if e=conn.SQL.QueryRow("SELECT count(*) FROM origin_metadata").Scan(&count);e!=nil{return nil,e}
 		if e=conn.SQL.QueryRow("SELECT version,origin_id,job_root FROM origin_metadata WHERE singleton=1").Scan(&version,&id,&storedRoot);e!=nil{return nil,e}
-		if count!=1||version!=1||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
+		if count!=1||version!=2||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
 		// All active reservations survive a restart and become uncertain.
 		if _,e=conn.SQL.Exec("UPDATE grants SET state='uncertain',diagnostic='origin restarted before completion' WHERE state='active'");e!=nil{return nil,e}
 	}
@@ -145,7 +149,7 @@ func lookup(q queryer,req Request)(Record,bool,error){
 	var worker,gpu string
 	var job sql.NullString
 	var exit sql.NullInt64
-	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic)
+	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic,heartbeat_ns,manifest_sha256,manifest_files,manifest_bytes FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic,&r.HeartbeatNS,&r.Manifest.SHA256,&r.Manifest.Files,&r.Manifest.Bytes)
 	if e==sql.ErrNoRows{return Record{},false,nil}
 	if e!=nil{return Record{},false,e}
 	if worker!=req.Worker||gpu!=req.GPU{return Record{},false,ErrIdentity}
@@ -243,7 +247,7 @@ func(l *Ledger) Reservations()(map[string]State,error){
 		var state State
 		if e=rows.Scan(&job,&key,&state);e!=nil{return nil,l.fail(e)}
 		k,e:=jobKey(job)
-		if e!=nil||k!=key||(state!=Active&&state!=Uncertain&&state!=Completed){return nil,l.fail(ErrState)}
+		if e!=nil||k!=key||(state!=Active&&state!=Uncertain&&state!=Completed&&state!=Sealed){return nil,l.fail(ErrState)}
 		if _,ok:=out[key];ok{return nil,l.fail(ErrState)}
 		out[key]=state
 	}
@@ -253,3 +257,50 @@ func(l *Ledger) Reservations()(map[string]State,error){
 
 // PathKey applies the same conservative reservation identity as Decide.
 func PathKey(job string)(string,error){return jobKey(job)}
+
+type Manifest struct {
+	SHA256 string
+	Files, Bytes int64
+}
+
+func(m Manifest) valid()bool{
+	b,e:=hex.DecodeString(m.SHA256)
+	return e==nil&&len(b)==32&&hex.EncodeToString(b)==m.SHA256&&m.Files>=0&&m.Bytes>=0
+}
+
+// Heartbeat records origin receipt time, not worker time or a lease.
+func(l *Ledger) Heartbeat(req Request)(Record,error){
+	l.mu.Lock();defer l.mu.Unlock()
+	if e:=l.validate(req);e!=nil{return Record{},e}
+	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
+	defer tx.Rollback()
+	r,found,e:=lookup(tx,req)
+	if e!=nil{if errors.Is(e,ErrIdentity){return Record{},e};return Record{},l.fail(e)}
+	if !found||r.State!=Active{return Record{},ErrState}
+	now:=time.Now().UnixNano()
+	if now<r.HeartbeatNS{now=r.HeartbeatNS}
+	if _,e=tx.Exec("UPDATE grants SET heartbeat_ns=? WHERE operation_id=?",now,req.OperationID);e!=nil{return Record{},l.fail(e)}
+	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
+	r.HeartbeatNS=now
+	return r,nil
+}
+
+// Seal freezes the staged output; it is not completion or release authority.
+func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest)(Record,error){
+	if (exit!=0&&exit!=1)||!manifest.valid(){return Record{},ErrState}
+	l.mu.Lock();defer l.mu.Unlock()
+	if e:=l.validate(req);e!=nil{return Record{},e}
+	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
+	defer tx.Rollback()
+	r,found,e:=lookup(tx,req)
+	if e!=nil{if errors.Is(e,ErrIdentity){return Record{},e};return Record{},l.fail(e)}
+	if !found||r.Job==""||r.Job!=job{return Record{},ErrState}
+	if r.State==Sealed&&r.ExitStatus==exit&&r.Manifest==manifest{return r,nil}
+	if r.State!=Active{return Record{},ErrState}
+	res,e:=tx.Exec("UPDATE grants SET state='sealed',exit_status=?,manifest_sha256=?,manifest_files=?,manifest_bytes=? WHERE operation_id=? AND state='active'",exit,manifest.SHA256,manifest.Files,manifest.Bytes,req.OperationID)
+	if e!=nil{return Record{},l.fail(e)}
+	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("seal affected %d: %v",n,e))}
+	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
+	r.State,r.ExitStatus,r.Manifest=Sealed,exit,manifest
+	return r,nil
+}
