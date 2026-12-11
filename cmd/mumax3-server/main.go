@@ -54,6 +54,14 @@ const GUI_PORT = 35367 // base port number for GUI (to be incremented by GPU num
 func main() {
 	flag.Parse()
 
+	rootAuthority, root, rootErr := acquireJobRoot()
+	Fatal(rootErr)
+	defer rootAuthority.Close()
+	if *protectedDB == "" {
+		if *protectedInit || *protectedCredentials != "" { log.Fatal("protected origin database required") }
+		Fatal(rejectProtectedRoot(root))
+	}
+
 	IPs = parseIPs()
 	MinPort, MaxPort = parsePorts()
 
@@ -69,6 +77,10 @@ func main() {
 	var err error
 	thisHost, _, err = net.SplitHostPort(thisAddr)
 	util.FatalErr(err)
+	if *protectedDB != "" {
+		Fatal(runProtected(root))
+		return
+	}
 	DetectMumax()
 	DetectGPUs()
 	LoadJobs()
