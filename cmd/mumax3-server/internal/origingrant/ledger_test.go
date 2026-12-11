@@ -1,12 +1,16 @@
 package origingrant
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const gpu="GPU-11111111-1111-1111-1111-111111111111"
@@ -122,4 +126,46 @@ func TestOpenAndExclusiveOwnership(t *testing.T){
 	_,e=Open(filepath.Join(t.TempDir(),"missing.sqlite3"),root);expect(t,e,ErrPersistence)
 	check(t,os.WriteFile(db,[]byte("corrupt database"),0600))
 	_,e=Open(db,root);if e==nil{t.Fatal("opened corrupt store")}
+}
+
+func TestOriginCrashHelper(t *testing.T){
+	db:=os.Getenv("GMAG_ORIGIN_CRASH_DB")
+	if db==""{return}
+	root:=os.Getenv("GMAG_ORIGIN_CRASH_ROOT")
+	l,e:=Initialize(db,root);check(t,e)
+	_,e=l.Decide(request(l,1),"user/job.mx3");check(t,e)
+	_,e=l.Decide(request(l,2),"");check(t,e)
+	fmt.Println("ORIGIN_READY")
+	var b [1]byte
+	_,_=os.Stdin.Read(b[:])
+	os.Exit(19)
+}
+
+func TestAbruptOriginDeath(t *testing.T){
+	root:=t.TempDir()
+	db:=filepath.Join(t.TempDir(),"origin.sqlite3")
+	cmd:=exec.Command(os.Args[0],"-test.run=^TestOriginCrashHelper$")
+	cmd.Env=append(os.Environ(),"GMAG_ORIGIN_CRASH_DB="+db,"GMAG_ORIGIN_CRASH_ROOT="+root)
+	input,e:=cmd.StdinPipe();check(t,e);defer input.Close()
+	output,e:=cmd.StdoutPipe();check(t,e)
+	cmd.Stderr=os.Stderr
+	check(t,cmd.Start())
+	waited:=false
+	defer func(){if !waited{_ = cmd.Process.Kill();_ = cmd.Wait()}}()
+	ready:=make(chan string,1)
+	go func(){line,_:=bufio.NewReader(output).ReadString('\n');ready<-strings.TrimSpace(line)}()
+	select{
+	case line:=<-ready:if line!="ORIGIN_READY"{t.Fatal(line)}
+	case <-time.After(30*time.Second):t.Fatal("origin helper did not commit")
+	}
+	_,e=Open(db,root);expect(t,e,ErrPersistence)
+	check(t,cmd.Process.Kill())
+	if e=cmd.Wait();e==nil{t.Fatal("expected abnormal exit")}
+	waited=true
+	l,e:=Open(db,root);check(t,e);defer l.Close()
+	r,found,e:=l.Lookup(request(l,1));check(t,e)
+	if !found||r.State!=Uncertain||r.Job!="user/job.mx3"{t.Fatal(r,found)}
+	r,e=l.Decide(request(l,2),"user/new.mx3");check(t,e)
+	if r.State!=NoGrant||r.Job!=""{t.Fatal(r)}
+	_,e=l.Decide(request(l,3),"user/job.mx3");expect(t,e,ErrReserved)
 }
