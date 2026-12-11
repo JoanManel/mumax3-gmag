@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -208,11 +210,45 @@ func TestHostedProtectedOrigin(t *testing.T){
 	noNew:=call("POST","/gmag/v1/grant",testWorker,req(5),200)
 	if noNew.Record==nil||noNew.Record.State!=origingrant.NoGrant{t.Fatal(noNew)}
 	t.Log("durable seal: heartbeat, exact manifest receipt, replay, restart and write rejection verified")
+
+	// Interrupt an actual origin file upload with a body shorter than
+	// Content-Length. The origin must persist uncertainty, not just error.
+	writeJob(t,root,"d.mx3")
+	faultGrant:=call("POST","/gmag/v1/grant",testWorker,req(6),200)
+	if faultGrant.Record==nil||faultGrant.Record.Job!="user/nested/d.mx3"{t.Fatal(faultGrant)}
+	fileCall(testWorker,req(6),"prepare","",200)
+	tcp,e:=net.DialTimeout("tcp",addr,5*time.Second)
+	if e!=nil{t.Fatal(e)}
+	defer tcp.Close()
+	if e=tcp.SetDeadline(time.Now().Add(5*time.Second));e!=nil{t.Fatal(e)}
+	query:=url.Values{"action":{"put"},"path":{"user/nested/d.out/partial.txt"}}.Encode()
+	_,e=fmt.Fprintf(tcp,"POST %s?%s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n%s: %s\r\n%s: %s\r\n%s: %s\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial",attemptfs.Route,query,addr,testWorker,attemptfs.OriginHeader,id,attemptfs.OperationHeader,req(6).OperationID,attemptfs.GPUHeader,fixtureGPU)
+	if e!=nil{t.Fatal(e)}
+	if e=tcp.(*net.TCPConn).CloseWrite();e!=nil{t.Fatal(e)}
+	resp,e:=http.ReadResponse(bufio.NewReader(tcp),nil)
+	if e!=nil{t.Fatal(e)}
+	_,e=io.Copy(io.Discard,resp.Body)
+	if e!=nil{t.Fatal(e)}
+	_ = resp.Body.Close()
+	if resp.StatusCode!=503{t.Fatal("partial upload status",resp.StatusCode)}
+	uncertain:=call("POST","/gmag/v1/query",testWorker,req(6),200)
+	if uncertain.Record==nil||uncertain.Record.State!=origingrant.Uncertain{t.Fatal(uncertain)}
+	partial,e:=os.ReadFile(filepath.Join(db+".attempts",req(6).OperationID,"partial.txt"))
+	if e!=nil||string(partial)!="partial"{t.Fatal(string(partial),e)}
+	fileCall(testWorker,req(6),"read",faultGrant.Record.Job,409)
+	stop()
+	addr,stop=launch(false)
+	defer stop()
+	afterFault:=call("POST","/gmag/v1/query",testWorker,req(6),200)
+	if afterFault.Record==nil||*afterFault.Record!=*uncertain.Record{t.Fatal(afterFault)}
+	fileCall(testWorker,req(6),"read",faultGrant.Record.Job,409)
+	t.Log("interrupted actual upload: partial bytes retained and persistent uncertainty verified after restart")
+
 	if data,e=os.ReadFile(filepath.Join(root,"user","nested","c.mx3"));e!=nil||!strings.Contains(string(data),"synthetic fixture"){t.Fatal(string(data),e)}
 	t.Log("attempt transport: actual mock, checked append, isolated staging, scope/auth rejection and restart denial verified")
 	b,e:=os.ReadFile(sentinel)
 	if e!=nil||string(b)!="preserve"{t.Fatal(string(b),e)}
-	for _,name:=range []string{"a.out","b.out","c.out"}{
+	for _,name:=range []string{"a.out","b.out","c.out","d.out"}{
 		if _,e:=os.Stat(filepath.Join(root,"user","nested",name));!os.IsNotExist(e){t.Fatal("unexpected output",name,e)}
 	}
 	t.Log("protected origin: authenticated durable claims, reload/restart exclusion, legacy route rejection, root lock and marker verified")
