@@ -148,7 +148,7 @@ func (s *sqliteStore) initialize(core *Manager) error {
 		return err
 	}
 	for _, d := range core.Snapshot() {
-		if _, err = tx.Exec("INSERT INTO gpus(uuid,ordinal,enabled) VALUES (?,?,0)", d.Identity.UUID, d.Identity.Ordinal); err != nil {
+		if _, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled) VALUES (?,?,0)", d.Identity.UUID, d.Identity.Slot); err != nil {
 			return err
 		}
 	}
@@ -196,7 +196,7 @@ func (s *sqliteStore) read() (storeState, error) {
 	}
 	state.dirty = dirty == 1
 	state.recovery = recovery == 1
-	rows, err := s.db.Query("SELECT g.uuid,g.ordinal,g.enabled,o.operation_id,o.sequence,o.phase,o.peer,o.job_id,o.uncertain,o.diagnostic FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid")
+	rows, err := s.db.Query("SELECT g.uuid,g.slot,g.enabled,o.operation_id,o.sequence,o.phase,o.peer,o.job_id,o.uncertain,o.diagnostic FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid")
 	if err != nil {
 		return state, err
 	}
@@ -208,7 +208,7 @@ func (s *sqliteStore) read() (storeState, error) {
 		var enabled int
 		var op, phase, peer, job, diag sql.NullString
 		var sequence, uncertain sql.NullInt64
-		if err := rows.Scan(&d.Identity.UUID, &d.Identity.Ordinal, &enabled, &op, &sequence, &phase, &peer, &job, &uncertain, &diag); err != nil {
+		if err := rows.Scan(&d.Identity.UUID, &d.Identity.Slot, &enabled, &op, &sequence, &phase, &peer, &job, &uncertain, &diag); err != nil {
 			return state, err
 		}
 		if enabled != 0 && enabled != 1 {
@@ -262,7 +262,7 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool) 
 		return err
 	}
 	for _, d := range core.Snapshot() {
-		result, err = tx.Exec("UPDATE gpus SET enabled=? WHERE uuid=? AND ordinal=?", d.Enabled, d.Identity.UUID, d.Identity.Ordinal)
+		result, err = tx.Exec("UPDATE gpus SET enabled=? WHERE uuid=? AND slot=?", d.Enabled, d.Identity.UUID, d.Identity.Slot)
 		if err != nil {
 			return err
 		}

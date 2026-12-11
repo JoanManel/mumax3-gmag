@@ -35,10 +35,10 @@ const (
 	Ambiguous
 )
 
-// Identity must come from a verified inventory. Ordinal is the effective CUDA ordinal.
+// Identity must come from a verified inventory. Slot is the configured server slot, not the child CUDA ordinal.
 type Identity struct {
 	UUID    string
-	Ordinal int
+	Slot int
 }
 
 // Token includes a fresh random operation identity, independent of stored sequence.
@@ -75,15 +75,15 @@ type Manager struct {
 
 func New(inventory []Identity) (*Manager, error) {
 	m := &Manager{devices: make(map[string]Status, len(inventory))}
-	ordinals := make(map[int]bool, len(inventory))
+	slots := make(map[int]bool, len(inventory))
 	for _, id := range inventory {
-		if strings.TrimSpace(id.UUID) == "" || strings.TrimSpace(id.UUID) != id.UUID || id.Ordinal < 0 || ordinals[id.Ordinal] {
+		if strings.TrimSpace(id.UUID) == "" || strings.TrimSpace(id.UUID) != id.UUID || id.Slot < 0 || slots[id.Slot] {
 			return nil, ErrIdentity
 		}
 		if _, ok := m.devices[id.UUID]; ok {
 			return nil, ErrIdentity
 		}
-		ordinals[id.Ordinal] = true
+		slots[id.Slot] = true
 		m.devices[id.UUID] = Status{Identity: id, Activity: Idle}
 	}
 	return m, nil

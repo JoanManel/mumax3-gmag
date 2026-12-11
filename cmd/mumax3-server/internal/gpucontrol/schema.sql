@@ -12,7 +12,7 @@ CREATE TABLE metadata (
 
 CREATE TABLE gpus (
     uuid TEXT PRIMARY KEY NOT NULL CHECK (length(uuid) > 0 AND trim(uuid) = uuid),
-    ordinal INTEGER NOT NULL UNIQUE CHECK (ordinal >= 0),
+    slot INTEGER NOT NULL UNIQUE CHECK (slot >= 0),
     enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1))
 ) STRICT;
 
@@ -34,7 +34,7 @@ CREATE TABLE operations (
 
 -- These are logical state predicates, NOT authorization to launch or release a GPU.
 CREATE VIEW gpu_status AS
-SELECT g.uuid, g.ordinal, g.enabled,
+SELECT g.uuid, g.slot, g.enabled,
        COALESCE(o.phase, 'idle') AS activity,
        COALESCE(o.uncertain, 0) AS uncertain,
        o.operation_id, o.peer, o.job_id,

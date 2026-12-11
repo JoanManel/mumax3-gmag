@@ -21,7 +21,7 @@ const node="127.0.0.1:12345"
 func setup(t *testing.T, timeout time.Duration)(*gpucontrol.DurableManager,*Client,string){
 	t.Helper()
 	p:=filepath.Join(t.TempDir(),"state.sqlite3")
-	m,e:=gpucontrol.Initialize(p,[]gpucontrol.Identity{{UUID:gpu,Ordinal:0}})
+	m,e:=gpucontrol.Initialize(p,[]gpucontrol.Identity{{UUID:gpu,Slot:0}})
 	if e!=nil{t.Fatal(e)}
 	t.Cleanup(func(){_ = m.Close()})
 	if e=m.SetEnabled(gpu,true);e!=nil{t.Fatal(e)}
@@ -66,7 +66,7 @@ func TestDisableDuringGrantedClaim(t *testing.T){
 	got:=<-done
 	if got.e!=nil||got.r.Outcome!=gpucontrol.Granted||got.r.JobID!=peerOf(s)+"/user/job.mx3"{t.Fatal(got)}
 	if e=m.Close();e!=nil{t.Fatal(e)}
-	restored,e:=gpucontrol.Open(p,[]gpucontrol.Identity{{UUID:gpu,Ordinal:0}})
+	restored,e:=gpucontrol.Open(p,[]gpucontrol.Identity{{UUID:gpu,Slot:0}})
 	if e!=nil{t.Fatal(e)}
 	defer restored.Close()
 	state:=restored.Snapshot()[0]

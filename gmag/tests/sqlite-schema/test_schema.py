@@ -26,7 +26,7 @@ class SchemaTests(unittest.TestCase):
         self.db.executescript('BEGIN;\n' + SCHEMA + '\nCOMMIT;')
         self.db.execute('INSERT INTO metadata VALUES (1, 1, ?, 0, 0, 0, 0)', (uuid.uuid4().hex,))
         self.sequence = 0
-        self.db.executemany('INSERT INTO gpus(uuid,ordinal) VALUES (?,?)', [('GPU-a',0),('GPU-b',1)])
+        self.db.executemany('INSERT INTO gpus(uuid,slot) VALUES (?,?)', [('GPU-a',0),('GPU-b',1)])
 
     def tearDown(self):
         self.db.close()

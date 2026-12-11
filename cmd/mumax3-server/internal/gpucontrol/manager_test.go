@@ -38,7 +38,7 @@ func TestInventoryAndDefaults(t *testing.T) {
 	}
 	m := manager(t)
 	s := m.Snapshot()
-	if len(s) != 2 || s[0].Identity.Ordinal != 1 || !s[0].Drained() || s[0].Eligible() {
+	if len(s) != 2 || s[0].Identity.Slot != 1 || !s[0].Drained() || s[0].Eligible() {
 		t.Fatal(s)
 	}
 	_, e := m.BeginClaim("GPU-a", "peer")

@@ -107,7 +107,7 @@ func TestDurableRejectsCorruptDatabase(t *testing.T) {
 func TestDurableRejectsInventoryChange(t *testing.T) {
 	path, ids, m := durableFixture(t)
 	require(t, m.Close())
-	ids[0].Ordinal, ids[1].Ordinal = ids[1].Ordinal, ids[0].Ordinal
+	ids[0].Slot, ids[1].Slot = ids[1].Slot, ids[0].Slot
 	_, err := Open(path, ids)
 	expect(t, err, ErrIdentity)
 }
