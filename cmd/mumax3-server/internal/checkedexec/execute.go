@@ -130,13 +130,15 @@ func Execute(m *gpucontrol.DurableManager, token gpucontrol.Token, binding gpubi
 	var waitErr error
 	if startErr==nil{waitErr=cmd.Wait()}
 	elapsed:=time.Since(localStart)
-	close(stop)
-	hbErr:=<-joined
-	if startErr!=nil{return result,errors.Join(startErr,hbErr)}
-	if cmd.ProcessState==nil||!cmd.ProcessState.Exited()||cmd.ProcessState.ExitCode()<0{return result,errors.Join(errors.New("no normal child exit"),waitErr,hbErr)}
+	var hbErr error
+	heartbeatJoined:=false
+	joinHeartbeat:=func(){if !heartbeatJoined{close(stop);hbErr=<-joined;heartbeatJoined=true}}
+	defer joinHeartbeat()
+	if startErr!=nil{joinHeartbeat();return result,errors.Join(startErr,hbErr)}
+	if cmd.ProcessState==nil||!cmd.ProcessState.Exited()||cmd.ProcessState.ExitCode()<0{joinHeartbeat();return result,errors.Join(errors.New("no normal child exit"),waitErr,hbErr)}
 	result.ExitCode=cmd.ProcessState.ExitCode()
 	if err=m.Finish(token);err!=nil{return result,err}
-	if err=errors.Join(hbErr,f.Sync(),f.Close());err!=nil{f=nil;return result,err}
+	if err=errors.Join(f.Sync(),f.Close());err!=nil{f=nil;return result,err}
 	f=nil
 	if waitErr!=nil{
 		var exitErr *exec.ExitError
@@ -160,6 +162,8 @@ func Execute(m *gpucontrol.DurableManager, token gpucontrol.Token, binding gpubi
 		if e!=nil{return result,e}
 	}
 	if err=w.put(ctx,out,"duration",strconv.FormatInt(elapsed.Nanoseconds(),10));err!=nil{return result,err}
+	joinHeartbeat()
+	if hbErr!=nil{return result,hbErr}
 	status:="0"
 	if result.ExitCode!=0{status="1"}
 	if err=w.put(ctx,out,"exitstatus",status);err!=nil{return result,err}
