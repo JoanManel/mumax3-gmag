@@ -43,8 +43,8 @@ type Identity struct {
 
 // Token includes a fresh random operation identity, independent of stored sequence.
 type Token struct {
-	UUID     string
-	Sequence uint64
+	UUID        string
+	Sequence    uint64
 	OperationID string
 }
 type Status struct {

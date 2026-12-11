@@ -10,7 +10,7 @@ import (
 // not evidence of physical availability.
 type DurableStatus struct {
 	Status
-	Healthy bool
+	Healthy          bool
 	RecoveryRequired bool
 }
 
@@ -23,7 +23,7 @@ func (s DurableStatus) Drained() bool  { return s.Healthy && s.Status.Drained() 
 type DurableManager struct {
 	mu       sync.Mutex
 	core     *Manager
-	store *sqliteStore
+	store    *sqliteStore
 	revision int64
 	recovery bool
 	fault    error
@@ -34,56 +34,78 @@ func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersiste
 
 // Initialize explicitly creates a new database; existing state is never replaced.
 func Initialize(path string, inventory []Identity) (*DurableManager, error) {
-    core, err := New(inventory)
-    if err != nil { return nil, err }
-    store, err := acquireStore(path,true)
-    if err != nil { return nil, persistenceError(err) }
-    if err = store.initialize(core); err != nil {
-        _ = store.close()
-        return nil,persistenceError(err)
-    }
-    return &DurableManager{core:core,store:store},nil
+	core, err := New(inventory)
+	if err != nil {
+		return nil, err
+	}
+	store, err := acquireStore(path, true)
+	if err != nil {
+		return nil, persistenceError(err)
+	}
+	if err = store.initialize(core); err != nil {
+		_ = store.close()
+		return nil, persistenceError(err)
+	}
+	return &DurableManager{core: core, store: store}, nil
 }
 
 // Open restores the exact inventory. Outstanding operations become uncertain.
 // After unclean shutdown, all effective admission and drain acknowledgements
 // remain blocked until a separately designed, evidence-based recovery.
 func Open(path string, inventory []Identity) (*DurableManager, error) {
-    core, err := New(inventory)
-    if err != nil { return nil,err }
-    store, err := acquireStore(path,false)
-    if err != nil { return nil,persistenceError(err) }
-    ok := false
-    defer func(){ if !ok { _ = store.close() } }()
-    s, err := store.read()
-    if err != nil { return nil,persistenceError(err) }
-    if len(s.devices) != len(core.devices) { return nil,ErrIdentity }
-    seen := map[string]bool{}
-    for _, d := range s.devices {
-        id, exists := core.devices[d.Identity.UUID]
-        if !exists || seen[d.Identity.UUID] || id.Identity != d.Identity { return nil,ErrIdentity }
-        seen[d.Identity.UUID] = true
-        if d.Activity != Idle {
-            d.Uncertain = true
-            if d.Diagnostic == "" { d.Diagnostic = "unfinished operation at restart" }
-        }
-        core.devices[d.Identity.UUID] = d
-    }
-    core.sequence = s.sequence
-    m := &DurableManager{core:core,store:store,revision:s.revision,recovery:s.dirty || s.recovery}
-    if err = m.commit(core); err != nil { return nil,err }
-    ok = true
-    return m,nil
+	core, err := New(inventory)
+	if err != nil {
+		return nil, err
+	}
+	store, err := acquireStore(path, false)
+	if err != nil {
+		return nil, persistenceError(err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = store.close()
+		}
+	}()
+	s, err := store.read()
+	if err != nil {
+		return nil, persistenceError(err)
+	}
+	if len(s.devices) != len(core.devices) {
+		return nil, ErrIdentity
+	}
+	seen := map[string]bool{}
+	for _, d := range s.devices {
+		id, exists := core.devices[d.Identity.UUID]
+		if !exists || seen[d.Identity.UUID] || id.Identity != d.Identity {
+			return nil, ErrIdentity
+		}
+		seen[d.Identity.UUID] = true
+		if d.Activity != Idle {
+			d.Uncertain = true
+			if d.Diagnostic == "" {
+				d.Diagnostic = "unfinished operation at restart"
+			}
+		}
+		core.devices[d.Identity.UUID] = d
+	}
+	core.sequence = s.sequence
+	m := &DurableManager{core: core, store: store, revision: s.revision, recovery: s.dirty || s.recovery}
+	if err = m.commit(core); err != nil {
+		return nil, err
+	}
+	ok = true
+	return m, nil
 }
 
 func (m *DurableManager) commit(candidate *Manager) error {
-    if err := m.store.save(candidate,m.revision,true,m.recovery); err != nil {
-        m.fault = persistenceError(err)
-        return m.fault
-    }
-    m.revision++
-    m.core = candidate
-    return nil
+	if err := m.store.save(candidate, m.revision, true, m.recovery); err != nil {
+		m.fault = persistenceError(err)
+		return m.fault
+	}
+	m.revision++
+	m.core = candidate
+	return nil
 }
 
 func (m *DurableManager) apply(change func(*Manager) error) error {
@@ -92,7 +114,9 @@ func (m *DurableManager) apply(change func(*Manager) error) error {
 	if m.closed || m.fault != nil {
 		return ErrPersistence
 	}
-	if m.recovery { return ErrBlocked }
+	if m.recovery {
+		return ErrBlocked
+	}
 	// Clone the existing state machine, then publish only after commit.
 	candidate := &Manager{sequence: m.core.sequence, devices: make(map[string]Status, len(m.core.devices))}
 	for k, v := range m.core.devices {
@@ -156,13 +180,13 @@ func (m *DurableManager) Close() error {
 		return ErrPersistence
 	}
 	m.closed = true
-    if m.fault == nil {
-        if err := m.store.save(m.core,m.revision,false,m.recovery); err != nil {
-            m.fault = persistenceError(err)
-        }
-    }
-    if err := m.store.close(); err != nil {
-        return persistenceError(err)
-    }
-    return m.fault
+	if m.fault == nil {
+		if err := m.store.save(m.core, m.revision, false, m.recovery); err != nil {
+			m.fault = persistenceError(err)
+		}
+	}
+	if err := m.store.close(); err != nil {
+		return persistenceError(err)
+	}
+	return m.fault
 }
