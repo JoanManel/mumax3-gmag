@@ -1,0 +1,125 @@
+package origingrant
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+const gpu="GPU-11111111-1111-1111-1111-111111111111"
+
+func check(t *testing.T,e error){t.Helper();if e!=nil{t.Fatal(e)}}
+func expect(t *testing.T,e,w error){t.Helper();if !errors.Is(e,w){t.Fatalf("got %v want %v",e,w)}}
+func fixture(t *testing.T)(*Ledger,string,string){
+	t.Helper()
+	root:=t.TempDir()
+	db:=filepath.Join(t.TempDir(),"origin.sqlite3")
+	l,e:=Initialize(db,root);check(t,e)
+	t.Cleanup(func(){_ = l.Close()})
+	return l,db,root
+}
+func request(l *Ledger,n int)Request{
+	return Request{OriginID:l.ID(),OperationID:fmt.Sprintf("%032x",n),Worker:"worker-a",GPU:gpu}
+}
+func TestReplayAndIdentity(t *testing.T){
+	l,_,_:=fixture(t)
+	req:=request(l,1)
+	a,e:=l.Decide(req,"user/a.mx3");check(t,e)
+	b,e:=l.Decide(req,"user/b.mx3");check(t,e)
+	if a!=b||a.State!=Active||a.Job!="user/a.mx3"{t.Fatal(a,b)}
+	empty:=request(l,2)
+	c,e:=l.Decide(empty,"");check(t,e)
+	d,e:=l.Decide(empty,"user/b.mx3");check(t,e)
+	if c!=d||c.State!=NoGrant||c.Job!=""{t.Fatal(c,d)}
+	other:=req;other.Worker="worker-b"
+	_,e=l.Decide(other,"user/b.mx3");expect(t,e,ErrIdentity)
+	other=req;other.GPU="GPU-22222222-2222-2222-2222-222222222222"
+	_,_,e=l.Lookup(other);expect(t,e,ErrIdentity)
+	other=req;other.OriginID="00000000000000000000000000000000"
+	_,e=l.Decide(other,"");expect(t,e,ErrIdentity)
+	_,found,e:=l.Lookup(request(l,3));check(t,e)
+	if found{t.Fatal("unknown request became a decision")}
+}
+func TestReservationAndPortablePath(t *testing.T){
+	l,_,_:=fixture(t)
+	_,e:=l.Decide(request(l,1),"user/Job.mx3");check(t,e)
+	for _,p:=range []string{"user/Job.mx3","user/job.mx3"}{
+		_,e=l.Decide(request(l,2),p);expect(t,e,ErrReserved)
+	}
+	_,found,e:=l.Lookup(request(l,2));check(t,e)
+	if found{t.Fatal("conflict recorded as no grant")}
+	for _,p:=range []string{"../a.mx3","/user/a.mx3","user/../a.mx3","user//a.mx3","user/a.txt","user/a%2f.mx3","user/a\\b.mx3","user /a.mx3"}{
+		_,e=l.Decide(request(l,3),p);expect(t,e,ErrIdentity)
+	}
+}
+func TestConcurrentReservations(t *testing.T){
+	l,_,_:=fixture(t)
+	var wg sync.WaitGroup
+	results:=make(chan error,16)
+	start:=make(chan struct{})
+	for i:=1;i<=16;i++{
+		wg.Add(1)
+		go func(n int){defer wg.Done();<-start;_,e:=l.Decide(request(l,n),"user/job.mx3");results<-e}(i)
+	}
+	close(start);wg.Wait();close(results)
+	granted:=0
+	for e:=range results{if e==nil{granted++}else{expect(t,e,ErrReserved)}}
+	if granted!=1{t.Fatal(granted)}
+}
+func TestRestartAndCompletion(t *testing.T){
+	l,db,root:=fixture(t)
+	a,b,c:=request(l,1),request(l,2),request(l,3)
+	_,e:=l.Decide(a,"user/a.mx3");check(t,e)
+	_,e=l.Decide(b,"user/b.mx3");check(t,e)
+	_,e=l.Decide(c,"");check(t,e)
+	final,e:=l.RecordCompletion(b,"user/b.mx3",1);check(t,e)
+	again,e:=l.RecordCompletion(b,"user/b.mx3",1);check(t,e)
+	if final!=again||final.State!=Completed||final.ExitStatus!=1{t.Fatal(final,again)}
+	_,e=l.RecordCompletion(b,"user/b.mx3",0);expect(t,e,ErrState)
+	_,e=l.RecordCompletion(a,"user/b.mx3",0);expect(t,e,ErrState)
+	_,e=l.MarkUncertain(c,"","lost");expect(t,e,ErrState)
+	check(t,l.Close())
+	l,e=Open(db,root);check(t,e);defer l.Close()
+	if l.ID()!=a.OriginID{t.Fatal("identity changed")}
+	r,found,e:=l.Lookup(a);check(t,e)
+	if !found||r.State!=Uncertain||r.Diagnostic==""{t.Fatal(r)}
+	_,e=l.RecordCompletion(a,"user/a.mx3",0);expect(t,e,ErrState)
+	_,e=l.Decide(request(l,4),"user/a.mx3");expect(t,e,ErrReserved)
+	_,e=l.Decide(request(l,4),"user/b.mx3");expect(t,e,ErrReserved)
+	r,e=l.Decide(b,"user/new.mx3");check(t,e)
+	if r!=final{t.Fatal(r,final)}
+	r,e=l.Decide(c,"user/new.mx3");check(t,e)
+	if r.State!=NoGrant{t.Fatal(r)}
+	_,e=l.Decide(request(l,4),"user/new.mx3");check(t,e)
+}
+func TestUncertaintyAndFailedPersistence(t *testing.T){
+	l,db,root:=fixture(t)
+	req:=request(l,1)
+	_,e:=l.Decide(req,"user/job.mx3");check(t,e)
+	r,e:=l.MarkUncertain(req,"user/job.mx3","heartbeat missing");check(t,e)
+	if r.State!=Uncertain{t.Fatal(r)}
+	_,e=l.Decide(request(l,2),"user/job.mx3");expect(t,e,ErrReserved)
+	_,e=l.conn.SQL.Exec("CREATE TRIGGER reject_insert BEFORE INSERT ON grants BEGIN SELECT RAISE(ABORT,'injected error'); END");check(t,e)
+	_,e=l.Decide(request(l,2),"user/new.mx3");expect(t,e,ErrPersistence)
+	_,_,e=l.Lookup(req);expect(t,e,ErrPersistence)
+	expect(t,l.Close(),ErrPersistence)
+	l,e=Open(db,root);check(t,e);defer l.Close()
+	_,found,e:=l.Lookup(request(l,2));check(t,e)
+	if found{t.Fatal("failed commit became a grant")}
+	r,found,e=l.Lookup(req);check(t,e)
+	if !found||r.State!=Uncertain{t.Fatal(r)}
+}
+func TestOpenAndExclusiveOwnership(t *testing.T){
+	l,db,root:=fixture(t)
+	_,e:=Open(db,root);expect(t,e,ErrPersistence)
+	_,e=Initialize(filepath.Join(root,"state.sqlite3"),root);if e==nil{t.Fatal("state in served root")}
+	check(t,l.Close())
+	_,e=Initialize(db,root);expect(t,e,ErrPersistence)
+	_,e=Open(db,t.TempDir());expect(t,e,ErrIdentity)
+	_,e=Open(filepath.Join(t.TempDir(),"missing.sqlite3"),root);expect(t,e,ErrPersistence)
+	check(t,os.WriteFile(db,[]byte("corrupt database"),0600))
+	_,e=Open(db,root);if e==nil{t.Fatal("opened corrupt store")}
+}
