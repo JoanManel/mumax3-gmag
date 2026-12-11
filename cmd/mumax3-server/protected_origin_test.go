@@ -19,6 +19,8 @@ import (
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
+	"github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
+	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
 	"github.com/mumax/3/httpfs"
 )
 
@@ -270,4 +272,19 @@ func TestHostedProtectedOrigin(t *testing.T){
 		if _,e:=os.Stat(filepath.Join(root,"user","nested",name));!os.IsNotExist(e){t.Fatal("unexpected output",name,e)}
 	}
 	t.Log("protected origin: authenticated durable claims, reload/restart exclusion, legacy route rejection, root lock and marker verified")
+	t.Run("worker_success",func(t *testing.T){testHostedWorker(t,root,addr,id,mock,"e",0,nil)})
+	t.Run("worker_failed_exit",func(t *testing.T){testHostedWorker(t,root,addr,id,mock,"f",7,nil)})
+	t.Run("worker_no_grant",func(t *testing.T){
+		m,b,cfg:=hostedWorker(t,addr,id,mock,"",0)
+		res,e:=protectedworker.RunOnce(m,b,cfg)
+		if e!=nil||!res.NoGrant||!m.Snapshot()[0].Eligible()||res.LogPath!=""{t.Fatal(res,e,m.Snapshot())}
+	})
+	var lost gpucontrol.Token
+	t.Run("worker_origin_loss",func(t *testing.T){lost=testHostedWorker(t,root,addr,id,mock,"g",0,stop)})
+	if lost.OperationID==""{t.Fatal("missing failed worker token")}
+	addr,stop=launch(false)
+	defer stop()
+	lostReceipt:=call("POST","/gmag/v1/query",testWorker,originRequest{OriginID:id,OperationID:lost.OperationID,GPU:fixtureGPU},200)
+	if lostReceipt.Record==nil||lostReceipt.Record.State!=origingrant.Uncertain{t.Fatal(lostReceipt)}
+
 }
