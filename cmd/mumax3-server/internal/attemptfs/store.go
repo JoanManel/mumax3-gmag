@@ -74,7 +74,7 @@ func Scope(job, action, name string) (rel string, input bool, err error) {
 	if !strings.HasPrefix(name, out+"/") { return "", false, ErrScope }
 	rel = strings.TrimPrefix(name, out+"/")
 	switch strings.ToLower(strings.SplitN(rel, "/", 2)[0]) {
-	case "host", "start", "alive", "duration", "exitstatus", "stdout.txt":
+	case "host", "start", "alive", "duration", "exitstatus", "stdout.txt", ".gmag-publication.json":
 		return "", false, ErrScope
 	}
 	switch action {
