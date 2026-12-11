@@ -1,7 +1,7 @@
 package main
 
 // Protected origin is intentionally an isolated, loopback-only queue service.
-// It exposes no legacy mutation, simulator file transport or compute loop.
+// It exposes scoped simulator transport, but no legacy mutation or compute loop.
 
 import (
 	"crypto/subtle"
@@ -212,7 +212,7 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload",attemptfs.Route:
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
@@ -221,6 +221,10 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	if r.URL.Path==attemptfs.Route{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveFile(w,r,worker);return
+	}
+	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"{
+		if admin{http.Error(w,"worker credential required",403);return}
+		p.serveTerminal(w,r,worker);return
 	}
 	WLock();defer WUnlock()
 	if r.URL.Path=="/gmag/v1/status"{
@@ -311,4 +315,46 @@ func(p *protectedOrigin) serveFile(w http.ResponseWriter,r *http.Request,worker 
 	case os.IsNotExist(e):http.Error(w,"file not found",404)
 	default:http.Error(w,"attempt file operation failed",500)
 	}
+}
+
+type terminalRequest struct {
+	OriginID,OperationID,GPU string
+	ExitStatus *int
+}
+
+func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,worker string){
+	var in terminalRequest
+	if e:=decodeOne(http.MaxBytesReader(w,r.Body,8192),&in);e!=nil{http.Error(w,"invalid request",400);return}
+	seal:=r.URL.Path=="/gmag/v1/seal"
+	if seal&&(in.ExitStatus==nil||(*in.ExitStatus!=0&&*in.ExitStatus!=1))||!seal&&in.ExitStatus!=nil{
+		http.Error(w,"invalid exit report",400);return
+	}
+	req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
+	rec,found,e:=p.ledger.Lookup(req)
+	if e!=nil{p.replyError(w,e);return}
+	if !found{http.Error(w,"unknown grant",409);return}
+	v,_:=p.fileLocks.LoadOrStore(req.OperationID,&sync.Mutex{})
+	lock:=v.(*sync.Mutex)
+	lock.Lock();defer lock.Unlock()
+	rec,found,e=p.ledger.Lookup(req)
+	if e!=nil{p.replyError(w,e);return}
+	if !found{http.Error(w,"unknown grant",409);return}
+	if seal&&rec.State==origingrant.Sealed{
+		if rec.ExitStatus!=*in.ExitStatus{http.Error(w,"conflicting seal",409);return}
+		sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec});return
+	}
+	if rec.State!=origingrant.Active{http.Error(w,"active grant required",409);return}
+	if !seal{
+		rec,e=p.ledger.Heartbeat(req)
+	}else{
+		manifest,err:=p.files.Manifest(rec.Job,req.OperationID)
+		if err!=nil{
+			_,markErr:=p.ledger.MarkUncertain(req,rec.Job,"staged manifest verification failed")
+			if markErr!=nil{p.replyError(w,markErr);return}
+			http.Error(w,"staged output uncertain",503);return
+		}
+		rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest)
+	}
+	if e!=nil{p.replyError(w,e);return}
+	sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})
 }
