@@ -2,8 +2,6 @@ package gpucontrol
 
 import (
 	"fmt"
-	"math"
-	"path/filepath"
 	"sync"
 )
 
@@ -13,106 +11,79 @@ import (
 type DurableStatus struct {
 	Status
 	Healthy bool
+	RecoveryRequired bool
 }
 
 func (s DurableStatus) Eligible() bool { return s.Healthy && s.Status.Eligible() }
 func (s DurableStatus) Drained() bool  { return s.Healthy && s.Status.Drained() }
 
-// DurableManager serializes local transactions, including journal synchronization.
+// DurableManager serializes local transactions, including SQLite commits.
 // Network I/O and simulator execution remain outside the manager. Not wired to
 // the server; inventory and external observations are supplied by the caller.
 type DurableManager struct {
 	mu       sync.Mutex
 	core     *Manager
-	journal  *journal
-	revision uint64
+	store *sqliteStore
+	revision int64
+	recovery bool
 	fault    error
 	closed   bool
 }
 
 func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersistence, err) }
 
-// Initialize creates a new journal explicitly. It never replaces existing state.
+// Initialize explicitly creates a new database; existing state is never replaced.
 func Initialize(path string, inventory []Identity) (*DurableManager, error) {
-	core, err := New(inventory)
-	if err != nil {
-		return nil, err
-	}
-	j, err := acquireJournal(path, true)
-	if err != nil {
-		return nil, persistenceError(err)
-	}
-	m := &DurableManager{core: core, journal: j}
-	if err = m.commit(core); err == nil {
-		err = syncDirectory(filepath.Dir(path))
-	}
-	if err != nil {
-		_ = j.close(false)
-		return nil, persistenceError(err)
-	}
-	return m, nil
+    core, err := New(inventory)
+    if err != nil { return nil, err }
+    store, err := acquireStore(path,true)
+    if err != nil { return nil, persistenceError(err) }
+    if err = store.initialize(core); err != nil {
+        _ = store.close()
+        return nil,persistenceError(err)
+    }
+    return &DurableManager{core:core,store:store},nil
 }
 
-// Open restores a cleanly closed journal. An abandoned lock requires explicit
-// investigation. Any unfinished operation becomes uncertain, never resumed.
-// Inventory changes are rejected pending an explicit migration contract.
+// Open restores the exact inventory. Outstanding operations become uncertain.
+// After unclean shutdown, all effective admission and drain acknowledgements
+// remain blocked until a separately designed, evidence-based recovery.
 func Open(path string, inventory []Identity) (*DurableManager, error) {
-	core, err := New(inventory)
-	if err != nil {
-		return nil, err
-	}
-	j, err := acquireJournal(path, false)
-	if err != nil {
-		return nil, persistenceError(err)
-	}
-	ok := false
-	defer func() {
-		if !ok {
-			_ = j.close(false)
-		}
-	}()
-	s, err := j.read()
-	if err != nil {
-		return nil, persistenceError(err)
-	}
-	if len(s.Devices) != len(core.devices) {
-		return nil, ErrIdentity
-	}
-	for _, d := range s.Devices {
-		id, exists := core.devices[d.Identity.UUID]
-		if !exists || id.Identity != d.Identity {
-			return nil, ErrIdentity
-		}
-		if d.Activity != Idle {
-			d.Uncertain = true
-			if d.Diagnostic == "" {
-				d.Diagnostic = "unfinished operation at restart"
-			}
-		}
-		core.devices[d.Identity.UUID] = d
-	}
-	core.sequence = s.Sequence
-	m := &DurableManager{core: core, journal: j, revision: s.Revision}
-	if err := m.commit(core); err != nil {
-		return nil, err
-	}
-	ok = true
-	return m, nil
+    core, err := New(inventory)
+    if err != nil { return nil,err }
+    store, err := acquireStore(path,false)
+    if err != nil { return nil,persistenceError(err) }
+    ok := false
+    defer func(){ if !ok { _ = store.close() } }()
+    s, err := store.read()
+    if err != nil { return nil,persistenceError(err) }
+    if len(s.devices) != len(core.devices) { return nil,ErrIdentity }
+    seen := map[string]bool{}
+    for _, d := range s.devices {
+        id, exists := core.devices[d.Identity.UUID]
+        if !exists || seen[d.Identity.UUID] || id.Identity != d.Identity { return nil,ErrIdentity }
+        seen[d.Identity.UUID] = true
+        if d.Activity != Idle {
+            d.Uncertain = true
+            if d.Diagnostic == "" { d.Diagnostic = "unfinished operation at restart" }
+        }
+        core.devices[d.Identity.UUID] = d
+    }
+    core.sequence = s.sequence
+    m := &DurableManager{core:core,store:store,revision:s.revision,recovery:s.dirty || s.recovery}
+    if err = m.commit(core); err != nil { return nil,err }
+    ok = true
+    return m,nil
 }
 
 func (m *DurableManager) commit(candidate *Manager) error {
-	if m.revision == math.MaxUint64 {
-		m.fault = ErrPersistence
-		return m.fault
-	}
-	s := journalState{Version: 1, Revision: m.revision + 1, Sequence: candidate.sequence, Devices: candidate.Snapshot()}
-	if err := m.journal.append(s); err != nil {
-		m.fault = persistenceError(err)
-		return m.fault
-	}
-	m.revision = s.Revision
-	m.core = candidate
-	return nil
+    if err := m.store.save(candidate,m.revision,true,m.recovery); err != nil {
+        m.fault = persistenceError(err)
+        return m.fault
+    }
+    m.revision++
+    m.core = candidate
+    return nil
 }
 
 func (m *DurableManager) apply(change func(*Manager) error) error {
@@ -121,7 +92,8 @@ func (m *DurableManager) apply(change func(*Manager) error) error {
 	if m.closed || m.fault != nil {
 		return ErrPersistence
 	}
-	// Clone the existing pure state machine, then publish only after fsync.
+	if m.recovery { return ErrBlocked }
+	// Clone the existing state machine, then publish only after commit.
 	candidate := &Manager{sequence: m.core.sequence, devices: make(map[string]Status, len(m.core.devices))}
 	for k, v := range m.core.devices {
 		candidate.devices[k] = v
@@ -138,7 +110,7 @@ func (m *DurableManager) Snapshot() []DurableStatus {
 	states := m.core.Snapshot()
 	result := make([]DurableStatus, 0, len(states))
 	for _, s := range states {
-		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil})
+		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery})
 	}
 	return result
 }
@@ -184,8 +156,13 @@ func (m *DurableManager) Close() error {
 		return ErrPersistence
 	}
 	m.closed = true
-	if err := m.journal.close(m.fault == nil); err != nil {
-		return persistenceError(err)
-	}
-	return m.fault
+    if m.fault == nil {
+        if err := m.store.save(m.core,m.revision,false,m.recovery); err != nil {
+            m.fault = persistenceError(err)
+        }
+    }
+    if err := m.store.close(); err != nil {
+        return persistenceError(err)
+    }
+    return m.fault
 }
