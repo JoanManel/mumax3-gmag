@@ -165,7 +165,8 @@ func(p *protectedOrigin) reload()error{
 			return nil
 		})
 		if e!=nil{return e}
-		sort.Sort(joblist(u.Jobs))
+		ordered:=joblist(u.Jobs)
+		sort.Sort(&ordered)
 		next[name]=u
 	}
 	Users=next
