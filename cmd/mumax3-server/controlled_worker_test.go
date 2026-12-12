@@ -14,9 +14,10 @@ import (
 
  "github.com/mumax/3/cmd/mumax3-server/internal/controlhttp"
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+ "github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
 )
 
-func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string){
+func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,caFiles ...string){
  t.Helper()
  if !canTestContainment(){t.Skip("requires native containment fixture")}
  private:=t.TempDir()
@@ -28,6 +29,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string)
   Origins:[]configuredOrigin{{Address:origin,OriginID:id,Worker:"worker-a",Credential:testWorker}},
   ProbeTimeout:"5s",RequestTimeout:"5s",HeartbeatInterval:"25ms",PollInterval:"1s",
  }
+ if len(caFiles)==1{settings.Origins[0].CAFile=caFiles[0]}
  cfg:=filepath.Join(private,"worker.json")
  raw,e:=json.Marshal(settings);if e!=nil{t.Fatal(e)}
  if e=os.WriteFile(cfg,raw,0600);e!=nil{t.Fatal(e)}
@@ -90,7 +92,17 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string)
  if _,e=os.Stat(filepath.Join(root,"user","nested","k.out"));!os.IsNotExist(e){t.Fatal("unexpected second publication",e)}
  code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
  if e!=nil||code!=200||!v.GPUs[0].Drained||v.GPUs[0].Token!=(gpucontrol.Token{}){t.Fatal(code,v,e)}
- code2,reply,e:=protectedRequest(origin,"POST","/gmag/v1/grant",testWorker,originRequest{OriginID:id,OperationID:strings.Repeat("f",32),GPU:fixtureGPU})
- if e!=nil||code2!=200||reply.Record==nil||reply.Record.Job!="user/nested/k.mx3"{t.Fatal("second input not available after drain",reply,e)}
+ var ca []byte
+ if len(caFiles)==1{ca,e=peertransport.ReadCA(caFiles[0]);if e!=nil{t.Fatal(e)}}
+ scheme,tr,e:=peertransport.New(origin,ca);if e!=nil{t.Fatal(e)}
+ defer tr.CloseIdleConnections()
+ b,e:=json.Marshal(originRequest{OriginID:id,OperationID:strings.Repeat("f",32),GPU:fixtureGPU});if e!=nil{t.Fatal(e)}
+ req,e:=http.NewRequest("POST",scheme+"://"+origin+"/gmag/v1/grant",bytes.NewReader(b));if e!=nil{t.Fatal(e)}
+ req.Header.Set("Authorization","Bearer "+testWorker)
+ resp,e:=peertransport.Client(tr,5*time.Second).Do(req);if e!=nil{t.Fatal(e)}
+ defer resp.Body.Close()
+ var reply originReply
+ if e=json.NewDecoder(resp.Body).Decode(&reply);e!=nil||resp.StatusCode!=200||reply.Record==nil||reply.Record.Job!="user/nested/k.mx3"{t.Fatal("second input not available after drain",reply,e)}
+
  t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, drain and no second publication verified")
 }
