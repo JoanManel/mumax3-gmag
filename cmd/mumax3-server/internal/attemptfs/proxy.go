@@ -40,9 +40,9 @@ func Start(ctx context.Context,cfg Config)(*Proxy,error){
 	p:=&Proxy{cfg:cfg,transport:tr,client:&http.Client{Transport:tr,Timeout:cfg.Timeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
 	resp,e:=p.call(ctx,"prepare","","",nil,0)
 	if e!=nil{tr.CloseIdleConnections();return nil,errors.New("attempt preparation uncertain")}
-	n,readErr:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
+	received,readErr:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
 	closeErr:=resp.Body.Close()
-	if resp.StatusCode!=http.StatusOK||n!=0||readErr!=nil||closeErr!=nil||(resp.ContentLength<0&&len(resp.TransferEncoding)==0){tr.CloseIdleConnections();return nil,errors.New("attempt preparation rejected or uncertain")}
+	if resp.StatusCode!=http.StatusOK||received!=0||readErr!=nil||closeErr!=nil||(resp.ContentLength<0&&len(resp.TransferEncoding)==0){tr.CloseIdleConnections();return nil,errors.New("attempt preparation rejected or uncertain")}
 	l,e:=net.Listen("tcp4","127.0.0.1:0")
 	if e!=nil{tr.CloseIdleConnections();return nil,e}
 	p.base="http://"+l.Addr().String()
