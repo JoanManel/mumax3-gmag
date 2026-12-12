@@ -45,3 +45,8 @@ func(a *windowsAuthority)close()error{
  if !empty{e=errors.Join(e,errors.New("job not verified empty"))}
  return errors.Join(e,windows.CloseHandle(a.job))
 }
+
+func CheckContainment(root string)error{
+ if root!=""{return errors.New("Windows job object does not take cgroup root")}
+ return nil
+}
