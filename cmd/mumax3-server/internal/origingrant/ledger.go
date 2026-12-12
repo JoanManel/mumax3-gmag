@@ -53,6 +53,7 @@ type Record struct {
 	Diagnostic string
 	HeartbeatNS int64
 	Manifest Manifest
+	Terminal TerminalEvidence
 }
 
 type Ledger struct {
@@ -111,7 +112,7 @@ func open(db,root string,initialize bool)(*Ledger,error){
 		tx,e:=conn.SQL.Begin();if e!=nil{return nil,e}
 		defer tx.Rollback()
 		if _,e=tx.Exec(schema);e!=nil{return nil,e}
-		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,3,?,?)",id,root);e!=nil{return nil,e}
+		if _,e=tx.Exec("INSERT INTO origin_metadata VALUES(1,4,?,?)",id,root);e!=nil{return nil,e}
 		if e=tx.Commit();e!=nil{return nil,e}
 	}else{
 		var version,count int
@@ -119,7 +120,7 @@ func open(db,root string,initialize bool)(*Ledger,error){
 		if e=conn.SQL.QueryRow("PRAGMA quick_check").Scan(&check);e!=nil||check!="ok"{return nil,fmt.Errorf("%w: integrity check %q: %v",ErrPersistence,check,e)}
 		if e=conn.SQL.QueryRow("SELECT count(*) FROM origin_metadata").Scan(&count);e!=nil{return nil,e}
 		if e=conn.SQL.QueryRow("SELECT version,origin_id,job_root FROM origin_metadata WHERE singleton=1").Scan(&version,&id,&storedRoot);e!=nil{return nil,e}
-		if count!=1||version!=3||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
+		if count!=1||version!=4||!validID(id)||storedRoot!=root{return nil,ErrIdentity}
 		// All active reservations survive a restart and become uncertain.
 		if _,e=conn.SQL.Exec("UPDATE grants SET state='uncertain',diagnostic='origin restarted before completion' WHERE state='active'");e!=nil{return nil,e}
 	}
@@ -150,7 +151,7 @@ func lookup(q queryer,req Request)(Record,bool,error){
 	var worker,gpu string
 	var job sql.NullString
 	var exit sql.NullInt64
-	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic,heartbeat_ns,manifest_sha256,manifest_files,manifest_bytes FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic,&r.HeartbeatNS,&r.Manifest.SHA256,&r.Manifest.Files,&r.Manifest.Bytes)
+	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic,heartbeat_ns,manifest_sha256,manifest_files,manifest_bytes,terminal_start_ns,terminal_duration_ns,terminal_exit_code,terminal_log_sha256,terminal_log_bytes FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic,&r.HeartbeatNS,&r.Manifest.SHA256,&r.Manifest.Files,&r.Manifest.Bytes,&r.Terminal.StartNS,&r.Terminal.DurationNS,&r.Terminal.ExitCode,&r.Terminal.LogSHA256,&r.Terminal.LogBytes)
 	if e==sql.ErrNoRows{return Record{},false,nil}
 	if e!=nil{return Record{},false,e}
 	if worker!=req.Worker||gpu!=req.GPU{return Record{},false,ErrIdentity}
@@ -180,6 +181,7 @@ func(l *Ledger) Decide(req Request,candidate string)(Record,error){
 	if found{return r,nil}
 	var job,key any
 	state:=NoGrant
+	var grantNS int64
 	if candidate!=""{
 		k,e:=jobKey(candidate);if e!=nil{return Record{},e}
 		var existing string
@@ -187,10 +189,11 @@ func(l *Ledger) Decide(req Request,candidate string)(Record,error){
 		if e==nil{return Record{},ErrReserved}
 		if e!=sql.ErrNoRows{return Record{},l.fail(e)}
 		job,key,state=candidate,k,Active
+		grantNS=time.Now().UnixNano()
 	}
-	if _,e=tx.Exec("INSERT INTO grants(operation_id,worker,gpu_uuid,job_path,job_key,state) VALUES(?,?,?,?,?,?)",req.OperationID,req.Worker,req.GPU,job,key,state);e!=nil{return Record{},l.fail(e)}
+	if _,e=tx.Exec("INSERT INTO grants(operation_id,worker,gpu_uuid,job_path,job_key,state,grant_ns) VALUES(?,?,?,?,?,?,?)",req.OperationID,req.Worker,req.GPU,job,key,state,grantNS);e!=nil{return Record{},l.fail(e)}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
-	return Record{Request:req,Job:candidate,State:state,ExitStatus:-1},nil
+	return Record{Request:req,Job:candidate,State:state,ExitStatus:-1,Terminal:TerminalEvidence{ExitCode:-1}},nil
 }
 
 // MarkUncertain does not release a path, even if the worker has disappeared.
@@ -218,8 +221,9 @@ func(l *Ledger) transition(req Request,job string,to State,exit int,reason strin
 	if r.State==to&&r.ExitStatus==exit{return r,nil}
 	if r.State!=Active{return Record{},ErrState}
 	var terminal any
-	if to==Completed{terminal=exit}
-	res,e:=tx.Exec("UPDATE grants SET state=?,exit_status=?,diagnostic=? WHERE operation_id=? AND state='active'",to,terminal,reason,req.OperationID)
+	var completedNS int64
+	if to==Completed{terminal=exit;completedNS=time.Now().UnixNano()}
+	res,e:=tx.Exec("UPDATE grants SET state=?,exit_status=?,diagnostic=?,completed_ns=? WHERE operation_id=? AND state='active'",to,terminal,reason,completedNS,req.OperationID)
 	if e!=nil{return Record{},l.fail(e)}
 	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("transition affected %d: %v",n,e))}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
@@ -287,8 +291,8 @@ func(l *Ledger) Heartbeat(req Request)(Record,error){
 }
 
 // Seal freezes the staged output; it is not completion or release authority.
-func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest)(Record,error){
-	if (exit!=0&&exit!=1)||!manifest.valid(){return Record{},ErrState}
+func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest,evidence TerminalEvidence)(Record,error){
+	if (exit!=0&&exit!=1)||!manifest.valid()||!evidence.Valid(exit){return Record{},ErrState}
 	l.mu.Lock();defer l.mu.Unlock()
 	if e:=l.validate(req);e!=nil{return Record{},e}
 	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
@@ -296,13 +300,13 @@ func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest)(Record,e
 	r,found,e:=lookup(tx,req)
 	if e!=nil{if errors.Is(e,ErrIdentity){return Record{},e};return Record{},l.fail(e)}
 	if !found||r.Job==""||r.Job!=job{return Record{},ErrState}
-	if r.State==Sealed&&r.ExitStatus==exit&&r.Manifest==manifest{return r,nil}
+	if r.State==Sealed&&r.ExitStatus==exit&&r.Manifest==manifest&&r.Terminal==evidence{return r,nil}
 	if r.State!=Active{return Record{},ErrState}
-	res,e:=tx.Exec("UPDATE grants SET state='sealed',exit_status=?,manifest_sha256=?,manifest_files=?,manifest_bytes=? WHERE operation_id=? AND state='active'",exit,manifest.SHA256,manifest.Files,manifest.Bytes,req.OperationID)
+	res,e:=tx.Exec("UPDATE grants SET state='sealed',exit_status=?,manifest_sha256=?,manifest_files=?,manifest_bytes=?,terminal_start_ns=?,terminal_duration_ns=?,terminal_exit_code=?,terminal_log_sha256=?,terminal_log_bytes=? WHERE operation_id=? AND state='active'",exit,manifest.SHA256,manifest.Files,manifest.Bytes,evidence.StartNS,evidence.DurationNS,evidence.ExitCode,evidence.LogSHA256,evidence.LogBytes,req.OperationID)
 	if e!=nil{return Record{},l.fail(e)}
 	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("seal affected %d: %v",n,e))}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
-	r.State,r.ExitStatus,r.Manifest=Sealed,exit,manifest
+	r.State,r.ExitStatus,r.Manifest,r.Terminal=Sealed,exit,manifest,evidence
 	return r,nil
 }
 
@@ -325,7 +329,9 @@ func(l *Ledger) publicationTransition(req Request,job string,manifest Manifest,f
 	if !found||r.Job!=job||!manifest.valid()||r.Manifest!=manifest{return Record{},ErrState}
 	if r.State==to{return r,nil}
 	if r.State!=from{return Record{},ErrState}
-	res,e:=tx.Exec("UPDATE grants SET state=? WHERE operation_id=? AND state=?",to,req.OperationID,from)
+	var completedNS int64
+	if to==Completed{completedNS=time.Now().UnixNano()}
+	res,e:=tx.Exec("UPDATE grants SET state=?,completed_ns=? WHERE operation_id=? AND state=?",to,completedNS,req.OperationID,from)
 	if e!=nil{return Record{},l.fail(e)}
 	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("publication affected %d: %v",n,e))}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
