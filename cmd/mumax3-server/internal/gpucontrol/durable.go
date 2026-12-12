@@ -1,6 +1,7 @@
 package gpucontrol
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -111,6 +112,10 @@ func (m *DurableManager) commit(candidate *Manager) error {
 func (m *DurableManager) apply(change func(*Manager) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.applyLocked(change)
+}
+
+func (m *DurableManager) applyLocked(change func(*Manager) error) error {
 	if m.closed || m.fault != nil {
 		return ErrPersistence
 	}
@@ -129,6 +134,12 @@ func (m *DurableManager) apply(change func(*Manager) error) error {
 }
 
 func (m *DurableManager) Snapshot() []DurableStatus {
+ _,states:=m.View()
+ return states
+}
+
+// View returns revision and states from the same locked snapshot.
+func (m *DurableManager) View()(int64,[]DurableStatus){
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	states := m.core.Snapshot()
@@ -136,7 +147,7 @@ func (m *DurableManager) Snapshot() []DurableStatus {
 	for _, s := range states {
 		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery})
 	}
-	return result
+	return m.revision,result
 }
 
 func (m *DurableManager) SetEnabled(uuid string, enabled bool) error {
@@ -189,4 +200,18 @@ func (m *DurableManager) Close() error {
 		return persistenceError(err)
 	}
 	return m.fault
+}
+
+var ErrRevision = errors.New("stale GPU state revision")
+
+// PermissionAt compares and commits under one authority lock.
+func(m *DurableManager) PermissionAt(revision int64,uuid string,enabled bool)error{
+ m.mu.Lock();defer m.mu.Unlock()
+ if m.revision!=revision{return ErrRevision}
+ return m.applyLocked(func(c *Manager)error{return c.SetEnabled(uuid,enabled)})
+}
+func(m *DurableManager) DrainAt(revision int64)error{
+ m.mu.Lock();defer m.mu.Unlock()
+ if m.revision!=revision{return ErrRevision}
+ return m.applyLocked(func(c *Manager)error{c.DrainAll();return nil})
 }
