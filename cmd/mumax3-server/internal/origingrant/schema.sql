@@ -1,6 +1,6 @@
 CREATE TABLE origin_metadata (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1),
-    version INTEGER NOT NULL CHECK (version=3),
+    version INTEGER NOT NULL CHECK (version=4),
     origin_id TEXT NOT NULL CHECK (length(origin_id)=32),
     job_root TEXT NOT NULL CHECK (length(job_root)>0)
 ) STRICT;
@@ -14,6 +14,16 @@ CREATE TABLE grants (
     state TEXT NOT NULL CHECK (state IN ('no_grant','active','uncertain','sealed','installing','completed')),
     exit_status INTEGER CHECK (exit_status IN (0,1)),
     diagnostic TEXT NOT NULL DEFAULT '',
+    grant_ns INTEGER NOT NULL DEFAULT 0 CHECK (grant_ns>=0),
+    completed_ns INTEGER NOT NULL DEFAULT 0 CHECK (completed_ns>=0),
+    terminal_start_ns INTEGER NOT NULL DEFAULT 0 CHECK (terminal_start_ns>=0),
+    terminal_duration_ns INTEGER NOT NULL DEFAULT 0 CHECK (terminal_duration_ns>=0),
+    terminal_exit_code INTEGER NOT NULL DEFAULT -1 CHECK (terminal_exit_code>=-1),
+    terminal_log_sha256 TEXT NOT NULL DEFAULT '',
+    terminal_log_bytes INTEGER NOT NULL DEFAULT 0 CHECK (terminal_log_bytes>=0),
+    CHECK ((terminal_log_sha256='' AND terminal_start_ns=0 AND terminal_duration_ns=0 AND terminal_exit_code=-1 AND terminal_log_bytes=0) OR (length(terminal_log_sha256)=64 AND terminal_start_ns>0 AND terminal_duration_ns>0 AND terminal_exit_code>=0 AND state IN ('sealed','installing','completed'))),
+    CHECK ((state='no_grant' AND grant_ns=0) OR (state<>'no_grant' AND grant_ns>0)),
+    CHECK ((state='completed' AND completed_ns>0) OR (state<>'completed' AND completed_ns=0)),
     heartbeat_ns INTEGER NOT NULL DEFAULT 0 CHECK (heartbeat_ns>=0),
     manifest_sha256 TEXT NOT NULL DEFAULT '',
     manifest_files INTEGER NOT NULL DEFAULT 0 CHECK (manifest_files>=0),
