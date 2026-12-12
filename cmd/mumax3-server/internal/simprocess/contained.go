@@ -1,0 +1,105 @@
+package simprocess
+
+import (
+ "bytes"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "io"
+ "net/url"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "strings"
+ "time"
+)
+
+// LauncherArg selects an explicitly local helper mode, not a network API.
+// The helper receives its specification only after kernel containment.
+const LauncherArg = "--gmag-contained-launch"
+
+type launchSpec struct {
+ Executable, WorkDir, GUI, Cache, Input string
+}
+type launchReply struct {
+ Result Result
+ OK bool
+}
+type authority interface {
+ configure(*exec.Cmd) error
+ attach(int) error
+ empty()(bool,error)
+ close()error
+}
+
+func validOperation(id string)bool{
+ b,e:=hex.DecodeString(id)
+ return e==nil&&len(b)==16&&hex.EncodeToString(b)==id
+}
+func (s launchSpec) valid()bool{
+ u,e:=url.Parse(s.Input)
+ return filepath.IsAbs(s.Executable)&&filepath.IsAbs(s.WorkDir)&&s.GUI==""&&
+ e==nil&&u.Scheme=="http"&&u.Hostname()=="127.0.0.1"&&u.Port()!=""&&u.User==nil&&u.RawQuery==""&&u.Fragment==""&&strings.HasSuffix(u.Path,".mx3")
+}
+
+// LauncherMain is the trusted local bootstrap. A closed or incomplete gate
+// cannot launch a simulator. Its stdout is reserved for the structured reply.
+func LauncherMain()int{
+ var spec launchSpec
+ d:=json.NewDecoder(io.LimitReader(os.Stdin,65537))
+ d.DisallowUnknownFields()
+ if e:=d.Decode(&spec);e!=nil{return 2}
+ if e:=d.Decode(new(any));e!=io.EOF||!spec.valid(){return 2}
+ r,e:=Run(spec.Executable,spec.WorkDir,spec.GUI,spec.Cache,spec.Input,os.Environ(),os.Stderr)
+ if err:=json.NewEncoder(os.Stdout).Encode(launchReply{Result:r,OK:e==nil});err!=nil{return 2}
+ if e!=nil{return 2}
+ return 0
+}
+
+// RunContained never kills the launcher or descendants. It returns success
+// only after the trusted launcher reports a normal child exit and the
+// kernel authority verifies that its entire contained tree is empty.
+// The caller retains the token on every failure, including restart.
+func RunContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File)(result Result,err error){
+ result.ExitCode=-1
+ spec:=launchSpec{executable,workdir,gui,cache,input}
+ if !validOperation(op)||!spec.valid(){return result,errors.New("invalid contained launch")}
+ self,e:=os.Executable();if e!=nil{return result,e}
+ a,e:=newAuthority(cgroupRoot,op);if e!=nil{return result,e}
+ defer func(){err=errors.Join(err,a.close())}()
+ cmd:=exec.Command(self,LauncherArg)
+ cmd.Env=env
+ cmd.Dir=workdir
+ var reply bytes.Buffer
+ cmd.Stdout=&reply
+ cmd.Stderr=output
+ gate,e:=cmd.StdinPipe();if e!=nil{return result,e}
+ defer gate.Close()
+ if e=a.configure(cmd);e!=nil{return result,e}
+ if e=cmd.Start();e!=nil{return result,e}
+ // No simulator executes before attach returns successfully.
+ if e=a.attach(cmd.Process.Pid);e!=nil{
+  _ = gate.Close()
+  return result,errors.Join(e,cmd.Wait())
+ }
+ sendErr:=json.NewEncoder(gate).Encode(spec)
+ closeErr:=gate.Close()
+ waitErr:=cmd.Wait()
+ // Keep caller-owned heartbeat and file proxy live until descendants exit.
+ // No elapsed-time limit is permission to declare the resource free.
+ for{
+  empty,e:=a.empty()
+  if e!=nil{return result,errors.Join(sendErr,closeErr,waitErr,e)}
+  if empty{break}
+  time.Sleep(100*time.Millisecond)
+ }
+ var rep launchReply
+ d:=json.NewDecoder(bytes.NewReader(reply.Bytes()))
+ d.DisallowUnknownFields()
+ if e=d.Decode(&rep);e!=nil{return result,errors.Join(sendErr,closeErr,waitErr,e)}
+ if e=d.Decode(new(any));e!=io.EOF{return result,errors.New("invalid launcher reply")}
+ result=rep.Result
+ if e=errors.Join(sendErr,closeErr,waitErr);e!=nil{return result,e}
+ if !rep.OK||result.StartedAt.IsZero()||result.Duration<=0||result.ExitCode<0{return result,errors.New("contained simulator did not report normal exit")}
+ return result,nil
+}
