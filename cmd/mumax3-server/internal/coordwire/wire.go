@@ -62,7 +62,7 @@ func keys(v any) (map[string]bool, error) {
 
 // ParseOperation rejects duplicate keys, unknown fields and trailing JSON.
 // A transport caller must impose configured message and identifier limits.
-func ParseOperation(raw []byte) (map[string]any, error) {
+func parseObject(raw []byte) (map[string]any, error) {
 	if !utf8.Valid(raw) {
 		return nil, ErrWire
 	}
@@ -97,6 +97,14 @@ func ParseOperation(raw []byte) (map[string]any, error) {
 	}
 	if _, e = d.Token(); e != io.EOF {
 		return nil, ErrWire
+	}
+	return o, nil
+}
+
+func ParseOperation(raw []byte) (map[string]any, error) {
+	o, e := parseObject(raw)
+	if e != nil {
+		return nil, e
 	}
 	if _, e = OperationBytes(o); e != nil {
 		return nil, e
