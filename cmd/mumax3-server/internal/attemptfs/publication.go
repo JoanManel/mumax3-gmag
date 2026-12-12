@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
 )
@@ -22,11 +23,12 @@ type publicationReceipt struct {
 	Job string
 	Manifest origingrant.Manifest
 	ExitStatus int
+	Terminal origingrant.TerminalEvidence
 }
 
 func receipt(r origingrant.Record) []byte {
 	// All fields are fixed comparable scalar values; no dynamic JSON values.
-	b,_:=json.Marshal(publicationReceipt{1,r.Request,r.Job,r.Manifest,r.ExitStatus})
+	b,_:=json.Marshal(publicationReceipt{2,r.Request,r.Job,r.Manifest,r.ExitStatus,r.Terminal})
 	return append(b,'\n')
 }
 
@@ -50,7 +52,7 @@ func(s Store) publish(l *origingrant.Ledger,r origingrant.Record,afterInstall fu
 	if !found||current!=r{return r,origingrant.ErrState}
 	if r.State!=origingrant.Sealed&&r.State!=origingrant.Installing&&r.State!=origingrant.Completed{return r,origingrant.ErrState}
 	if _,_,e=Scope(r.Job,"prepare","");e!=nil{return r,e}
-	if r.Manifest.SHA256==""{return r,origingrant.ErrState}
+	if r.Manifest.SHA256==""||!r.Terminal.Valid(r.ExitStatus){return r,origingrant.ErrState}
 	root,e:=os.OpenRoot(s.InputRoot);if e!=nil{return r,e}
 	defer root.Close()
 	parent,base:=filepath.Split(filepath.FromSlash(r.Job))
@@ -68,6 +70,7 @@ func(s Store) publish(l *origingrant.Ledger,r origingrant.Record,afterInstall fu
 		return r,verifyPublication(dest,final,r)
 	}
 	// Always verify staged source before a new installation or recovery.
+	if e=s.VerifyWorkerLog(r.Request.OperationID,r.Terminal);e!=nil{return r,e}
 	m,e:=s.Manifest(r.Job,r.Request.OperationID)
 	if e!=nil||m!=r.Manifest{return r,errors.Join(ErrConflict,e)}
 	if r.State==origingrant.Sealed{
@@ -115,16 +118,14 @@ func(s Store) copyForPublication(dest *os.Root,temp string,r origingrant.Record)
 	if e!=nil{return e}
 	m,e:=manifestRoot(target,r.Job,false)
 	if e!=nil||m!=r.Manifest{return errors.Join(ErrConflict,e)}
-	for _,meta:=range []struct{name string;data []byte}{
-		{"exitstatus",[]byte(strconv.Itoa(r.ExitStatus))},
-		{receiptName,receipt(r)},
-	}{
+	for _,meta:=range publicationMetadata(r){
 		f,e:=target.OpenFile(meta.name,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600)
 		if e!=nil{return e}
 		n,e:=f.Write(meta.data)
 		if n!=len(meta.data){e=errors.Join(e,io.ErrShortWrite)}
 		if e=errors.Join(e,f.Sync(),f.Close());e!=nil{return e}
 	}
+	if e=s.copyWorkerLog(target,r);e!=nil{return e}
 	// Sync nested directories before their parents. Windows uses native
 	// write-through rename and file flush, not a claimed directory fsync.
 	var dirs []string
@@ -156,7 +157,21 @@ func verifyPublication(parent *os.Root,name string,r origingrant.Record)error{
 		e=errors.Join(e,f.Close())
 		if e!=nil||!bytes.Equal(b,meta.data){return errors.Join(ErrConflict,e)}
 	}
+	info,e=checkPath(root,"stdout.txt",false)
+	if e!=nil{return e}
+	if !info.Mode().IsRegular(){return ErrConflict}
+	log,e:=root.Open("stdout.txt");if e!=nil{return e}
+	if e=errors.Join(verifyLog(log,r.Terminal),log.Close());e!=nil{return e}
 	m,e:=manifestRoot(root,r.Job,true)
 	if e!=nil||m!=r.Manifest{return errors.Join(ErrConflict,e)}
 	return nil
+}
+
+func publicationMetadata(r origingrant.Record)[]struct{name string;data []byte}{
+ return []struct{name string;data []byte}{
+  {"exitstatus",[]byte(strconv.Itoa(r.ExitStatus))},
+  {"duration",[]byte(strconv.FormatInt(r.Terminal.DurationNS,10))},
+  {"start",[]byte(time.Unix(0,r.Terminal.StartNS).UTC().Format(time.UnixDate))},
+  {receiptName,receipt(r)},
+ }
 }
