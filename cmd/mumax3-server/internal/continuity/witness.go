@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,7 @@ func canonical(r Record) ([]byte, error) {
 
 type Witness struct {
 	db, marker                       string
+	dbInputParent, markerInputParent string
 	dbID, dbParentID, markerParentID string
 }
 
@@ -55,39 +57,51 @@ func Bind(database, marker string) (*Witness, error) {
 		return nil, ErrContinuity
 	}
 	db, marker := filepath.Clean(database), filepath.Clean(marker)
-	dp, mp := filepath.Dir(db), filepath.Dir(marker)
-	for _, p := range []string{dp, mp} {
-		resolved, e := filepath.EvalSymlinks(p)
-		if e != nil {
-			return nil, e
-		}
-		if filepath.Clean(resolved) != p {
-			return nil, ErrContinuity
-		}
+	dpInput, mpInput := filepath.Dir(db), filepath.Dir(marker)
+	dp, e := filepath.EvalSymlinks(dpInput)
+	if e != nil {
+		return nil, fmt.Errorf("resolve database directory: %w", e)
 	}
+	mp, e := filepath.EvalSymlinks(mpInput)
+	if e != nil {
+		return nil, fmt.Errorf("resolve witness directory: %w", e)
+	}
+	// Windows may expand short names or normalize case. Bind the resolved
+	// directory, as localdb does, and recheck the original resolution later.
+	dp, mp = filepath.Clean(dp), filepath.Clean(mp)
+	db, marker = filepath.Join(dp, filepath.Base(db)), filepath.Join(mp, filepath.Base(marker))
 	rel, e := filepath.Rel(dp, mp)
 	if e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, ErrContinuity
 	}
 	did, e := identity(db, false)
 	if e != nil {
-		return nil, e
+		return nil, fmt.Errorf("database identity: %w", e)
 	}
 	dpid, e := identity(dp, true)
 	if e != nil {
-		return nil, e
+		return nil, fmt.Errorf("database directory identity: %w", e)
 	}
 	mpid, e := identity(mp, true)
 	if e != nil {
-		return nil, e
+		return nil, fmt.Errorf("witness directory identity: %w", e)
 	}
 	if dpid == mpid {
 		return nil, ErrContinuity
 	}
-	w := &Witness{db, marker, did, dpid, mpid}
+	w := &Witness{db: db, marker: marker, dbInputParent: dpInput, markerInputParent: mpInput, dbID: did, dbParentID: dpid, markerParentID: mpid}
 	return w, nil
 }
 func (w *Witness) CheckPaths() error {
+	for _, p := range []struct{ input, resolved string }{{w.dbInputParent, filepath.Dir(w.db)}, {w.markerInputParent, filepath.Dir(w.marker)}} {
+		resolved, e := filepath.EvalSymlinks(p.input)
+		if e != nil {
+			return e
+		}
+		if filepath.Clean(resolved) != p.resolved {
+			return fmt.Errorf("%w: directory resolution changed", ErrContinuity)
+		}
+	}
 	for _, p := range []struct {
 		path, id  string
 		directory bool
