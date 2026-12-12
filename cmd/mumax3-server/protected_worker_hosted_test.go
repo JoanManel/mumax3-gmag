@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
 	"github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
+	"github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
 )
 
 func hostedWorker(t *testing.T,addr,id,mock,barrier string,exit int)(*gpucontrol.DurableManager,gpubinding.Binding,protectedworker.Config){
@@ -34,11 +36,12 @@ func hostedWorker(t *testing.T,addr,id,mock,barrier string,exit int)(*gpucontrol
 
 // Exercise one real protected worker execution against the actual origin
 // executable. failOrigin is only used in the isolated fault test.
-func testHostedWorker(t *testing.T,root,addr,id,mock,job string,exit int,failOrigin func())gpucontrol.Token{
+func testHostedWorker(t *testing.T,root,addr,id,mock,job string,exit int,failOrigin func(),contained ...bool)gpucontrol.Token{
 	t.Helper()
 	writeJob(t,root,job+".mx3")
 	barrier:=t.TempDir()
 	m,b,cfg:=hostedWorker(t,addr,id,mock,barrier,exit)
+	if len(contained)>0&&contained[0]{cfg.Contain=true;cfg.CgroupRoot=os.Getenv("GMAG_CGROUP_TEST_ROOT")}
 	type outcome struct{r protectedworker.Result;e error}
 	done:=make(chan outcome,1)
 	finished:=make(chan struct{})
@@ -75,7 +78,9 @@ func testHostedWorker(t *testing.T,root,addr,id,mock,job string,exit int,failOri
 	var x outcome
 	select{case x=<-done:case <-time.After(15*time.Second):t.Fatal("protected worker did not finish")}
 	s:=m.Snapshot()[0]
-	if s.Enabled||s.Drained()||s.Eligible()||s.Token!=token||s.Activity!=gpucontrol.Finishing{t.Fatal(s)}
+	if cfg.Contain&&failOrigin==nil{
+		if s.Enabled||!s.Drained()||s.Eligible()||s.Token!=(gpucontrol.Token{})||s.Activity!=gpucontrol.Idle||!x.r.Released{t.Fatal(s,x)}
+	}else if s.Enabled||s.Drained()||s.Eligible()||s.Token!=token||s.Activity!=gpucontrol.Finishing||x.r.Released{t.Fatal(s,x)}
 	if x.r.Child.StartedAt.IsZero()||x.r.Child.Duration<=0||x.r.LogPath==""||x.r.ReportPath==""{t.Fatal(x)}
 	log,e:=os.ReadFile(x.r.LogPath)
 	if e!=nil||!strings.Contains(string(log),"SYNTHETIC TEST ONLY"){t.Fatal(string(log),e)}
@@ -108,6 +113,15 @@ func testHostedWorker(t *testing.T,root,addr,id,mock,job string,exit int,failOri
 		data,e=os.ReadFile(filepath.Join(out,"mock-result.txt"))
 		if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
 	}
-	t.Logf("protected worker: exit %d, heartbeat and disable verified, receipt completed, GPU retained",exit)
+	t.Logf("protected worker: exit %d, heartbeat and disable verified, receipt completed, released=%t",exit,x.r.Released)
 	return token
+}
+
+func TestMain(m *testing.M){
+ if len(os.Args)==2&&os.Args[1]==simprocess.LauncherArg{os.Exit(simprocess.LauncherMain())}
+ os.Exit(m.Run())
+}
+
+func canTestContainment()bool{
+ return runtime.GOOS=="windows"||(runtime.GOOS=="linux"&&os.Getenv("GMAG_CGROUP_TEST_ROOT")!="")
 }
