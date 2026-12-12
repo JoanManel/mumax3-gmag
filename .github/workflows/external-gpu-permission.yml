@@ -35,12 +35,12 @@ jobs:
           python gmag/tests/sqlite-schema/test_schema_v2.py
           python gmag/tests/sqlite-schema/test_schema_v3.py
           python gmag/tests/sqlite-schema/test_schema_v4.py
-          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/workerloop ./cmd/mumax3-server/internal/protectedworker ./cmd/mumax3-server/internal/coordwire
-          go vet -mod=readonly ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp
+          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/workerloop ./cmd/mumax3-server/internal/protectedworker ./cmd/mumax3-server/internal/coordwire ./cmd/mumax3-server/internal/continuity
+          go vet -mod=readonly ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/continuity
           go build -mod=readonly -o "$RUNNER_TEMP/server.exe" ./cmd/mumax3-server
       - name: Linux admission race detector
         if: runner.os == 'Linux'
         shell: bash
         env:
           CGO_ENABLED: '1'
-        run: go test -mod=readonly -race -count=5 -timeout=180s ./cmd/mumax3-server/internal/gpucontrol
+        run: go test -mod=readonly -race -count=5 -timeout=180s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/continuity
