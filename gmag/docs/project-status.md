@@ -123,3 +123,8 @@ Dependency review tools at 0c3baff60bafe72084999086153ad330658422ec, CI 48950985
 ## Independent external GPU permission — first state-machine slice
 
 Draft PR #3 stacked on PR #2, source commit ffe2206261949e14b07f890b4665833cb6a015c8. See [external permission](external-permission.md). Internal manual/external permission separation, default deny for selected managed devices, independent logical external drain, same admission lock and preservation of accepted work. No activation through worker or API, no persistence schema change. Local isolated Go 1.23.2: 11 top-level tests, race count=5 and vet passed, source hashes verified. Focused Go 1.26.12 Linux/Windows CI configured, outcome pending. Next: same-store durable mode/permission, versioned schema and receipt protocol before external API. No deployment, hardware validation or merge.
+
+
+## External GPU permission — durable slice (G3.3b.2)
+
+Draft PR #3 remains stacked on PR #2. G3.3b.1 CI 49018477311 at 186f883bd3123735c6b13c4fdb7b268835916454 verified success Linux/Windows Go 1.26.12, 44 PASS entries per OS including subtests, 7 schema tests and Linux race detector. New slice adds private managed initialization/reopen, schema v2, atomic permission persistence and six Go/five SQL regression tests; ordinary unmanaged v1 remains unchanged. See external-permission.md. Local syntax/SQL preparation reported passed, new full native CI pending. No runtime activation, migration of operational DB, external API, merge or deployment. Next: verify CI; design durable receipts and distinct control revision, no shared wire contract until G0.3 agreement.

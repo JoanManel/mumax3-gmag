@@ -16,11 +16,22 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
+//go:embed schema_v2.sql
+var schemaV2SQL string
+
+func schemaVersion(managed []string) int {
+	if len(managed) > 0 {
+		return 2
+	}
+	return 1
+}
+
 var ErrPersistence = errors.New("GPU state persistence unavailable")
 
 type sqliteStore struct {
-	db   *sql.DB
+	db         *sql.DB
 	connection *localdb.DB
+	version    int
 }
 
 type storeState struct {
@@ -31,13 +42,15 @@ type storeState struct {
 	devices  []Status
 }
 
-func acquireStore(path string, initialize bool) (*sqliteStore,error) {
-	conn,err:=localdb.Open(path,initialize)
-	if err!=nil{return nil,err}
-	return &sqliteStore{db:conn.SQL,connection:conn},nil
+func acquireStore(path string, initialize bool, version int) (*sqliteStore, error) {
+	conn, err := localdb.Open(path, initialize)
+	if err != nil {
+		return nil, err
+	}
+	return &sqliteStore{db: conn.SQL, connection: conn, version: version}, nil
 }
 
-func (s *sqliteStore) close() error {return s.connection.Close()}
+func (s *sqliteStore) close() error { return s.connection.Close() }
 
 func (s *sqliteStore) initialize(core *Manager) error {
 	var id [16]byte
@@ -52,11 +65,21 @@ func (s *sqliteStore) initialize(core *Manager) error {
 	if _, err = tx.Exec(schemaSQL); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO metadata VALUES (1,1,?,0,0,1,0)", hex.EncodeToString(id[:])); err != nil {
+	if s.version == 2 {
+		if _, err = tx.Exec(schemaV2SQL); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec("INSERT INTO metadata VALUES (1,?,?,0,0,1,0)", s.version, hex.EncodeToString(id[:])); err != nil {
 		return err
 	}
 	for _, d := range core.Snapshot() {
-		if _, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled) VALUES (?,?,0)", d.Identity.UUID, d.Identity.Slot); err != nil {
+		if s.version == 2 {
+			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled,managed,external_allowed) VALUES (?,?,0,?,0)", d.Identity.UUID, d.Identity.Slot, d.managed)
+		} else {
+			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled) VALUES (?,?,0)", d.Identity.UUID, d.Identity.Slot)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -99,12 +122,16 @@ func (s *sqliteStore) read() (storeState, error) {
 	if err := s.db.QueryRow("SELECT schema_version,store_id,revision,sequence,controller_dirty,recovery_required FROM metadata WHERE singleton=1").Scan(&version, &storeID, &state.revision, &state.sequence, &dirty, &recovery); err != nil {
 		return state, err
 	}
-	if version != 1 || !validID(storeID) || state.revision < 0 || state.sequence > math.MaxInt64 || (dirty != 0 && dirty != 1) || (recovery != 0 && recovery != 1) {
+	if version != s.version || !validID(storeID) || state.revision < 0 || state.sequence > math.MaxInt64 || (dirty != 0 && dirty != 1) || (recovery != 0 && recovery != 1) {
 		return state, errors.New("invalid SQLite metadata")
 	}
 	state.dirty = dirty == 1
 	state.recovery = recovery == 1
-	rows, err := s.db.Query("SELECT g.uuid,g.slot,g.enabled,o.operation_id,o.sequence,o.phase,o.peer,o.job_id,o.uncertain,o.diagnostic FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid")
+	permissions := "0,0"
+	if s.version == 2 {
+		permissions = "g.managed,g.external_allowed"
+	}
+	rows, err := s.db.Query("SELECT g.uuid,g.slot,g.enabled," + permissions + ",o.operation_id,o.sequence,o.phase,o.peer,o.job_id,o.uncertain,o.diagnostic FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid")
 	if err != nil {
 		return state, err
 	}
@@ -113,16 +140,18 @@ func (s *sqliteStore) read() (storeState, error) {
 	sequences := map[uint64]bool{}
 	for rows.Next() {
 		var d Status
-		var enabled int
+		var enabled, managed, externalAllowed int
 		var op, phase, peer, job, diag sql.NullString
 		var sequence, uncertain sql.NullInt64
-		if err := rows.Scan(&d.Identity.UUID, &d.Identity.Slot, &enabled, &op, &sequence, &phase, &peer, &job, &uncertain, &diag); err != nil {
+		if err := rows.Scan(&d.Identity.UUID, &d.Identity.Slot, &enabled, &managed, &externalAllowed, &op, &sequence, &phase, &peer, &job, &uncertain, &diag); err != nil {
 			return state, err
 		}
-		if enabled != 0 && enabled != 1 {
+		if (enabled != 0 && enabled != 1) || (managed != 0 && managed != 1) || (externalAllowed != 0 && externalAllowed != 1) || externalAllowed > managed {
 			return state, ErrState
 		}
 		d.Enabled = enabled == 1
+		d.managed = managed == 1
+		d.externalAllowed = externalAllowed == 1
 		d.Activity = Idle
 		if op.Valid {
 			if !validID(op.String) || used[op.String] || !sequence.Valid || sequence.Int64 <= 0 || uint64(sequence.Int64) > state.sequence || sequences[uint64(sequence.Int64)] || !phase.Valid || !peer.Valid || strings.TrimSpace(peer.String) == "" || !uncertain.Valid || (uncertain.Int64 != 0 && uncertain.Int64 != 1) || !diag.Valid {
@@ -155,7 +184,7 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool) 
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec("UPDATE metadata SET revision=revision+1,sequence=?,controller_dirty=?,recovery_required=? WHERE singleton=1 AND revision=?", core.sequence, dirty, recovery, revision)
+	result, err := tx.Exec("UPDATE metadata SET revision=revision+1,sequence=?,controller_dirty=?,recovery_required=? WHERE singleton=1 AND revision=? AND schema_version=?", core.sequence, dirty, recovery, revision, s.version)
 	if err != nil {
 		return err
 	}
@@ -170,7 +199,15 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool) 
 		return err
 	}
 	for _, d := range core.Snapshot() {
-		result, err = tx.Exec("UPDATE gpus SET enabled=? WHERE uuid=? AND slot=?", d.Enabled, d.Identity.UUID, d.Identity.Slot)
+		if s.version == 2 {
+			// The configured managed mapping is fixed for this authority.
+			result, err = tx.Exec("UPDATE gpus SET enabled=?,external_allowed=? WHERE uuid=? AND slot=? AND managed=?", d.Enabled, d.externalAllowed, d.Identity.UUID, d.Identity.Slot, d.managed)
+		} else {
+			if d.managed || d.externalAllowed {
+				return ErrState
+			}
+			result, err = tx.Exec("UPDATE gpus SET enabled=? WHERE uuid=? AND slot=?", d.Enabled, d.Identity.UUID, d.Identity.Slot)
+		}
 		if err != nil {
 			return err
 		}

@@ -15,8 +15,9 @@ type DurableStatus struct {
 	RecoveryRequired bool
 }
 
-func (s DurableStatus) Eligible() bool { return s.Healthy && s.Status.Eligible() }
-func (s DurableStatus) Drained() bool  { return s.Healthy && s.Status.Drained() }
+func (s DurableStatus) Eligible() bool        { return s.Healthy && s.Status.Eligible() }
+func (s DurableStatus) Drained() bool         { return s.Healthy && s.Status.Drained() }
+func (s DurableStatus) externalDrained() bool { return s.Healthy && s.Status.externalDrained() }
 
 // DurableManager serializes local transactions, including SQLite commits.
 // Network I/O and simulator execution remain outside the manager. Not wired to
@@ -35,11 +36,17 @@ func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersiste
 
 // Initialize explicitly creates a new database; existing state is never replaced.
 func Initialize(path string, inventory []Identity) (*DurableManager, error) {
-	core, err := New(inventory)
+	return initializeWithMode(path, inventory, nil)
+}
+
+// initializeWithMode is private: no runtime configuration or external API may
+// select managed devices until the receipt and recovery protocol is ready.
+func initializeWithMode(path string, inventory []Identity, managed []string) (*DurableManager, error) {
+	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
 	}
-	store, err := acquireStore(path, true)
+	store, err := acquireStore(path, true, schemaVersion(managed))
 	if err != nil {
 		return nil, persistenceError(err)
 	}
@@ -54,11 +61,17 @@ func Initialize(path string, inventory []Identity) (*DurableManager, error) {
 // After unclean shutdown, all effective admission and drain acknowledgements
 // remain blocked until a separately designed, evidence-based recovery.
 func Open(path string, inventory []Identity) (*DurableManager, error) {
-	core, err := New(inventory)
+	return openWithMode(path, inventory, nil)
+}
+
+// openWithMode requires the same managed subset as durable initialization.
+// Public Open intentionally accepts only legacy, unmanaged schema v1.
+func openWithMode(path string, inventory []Identity, managed []string) (*DurableManager, error) {
+	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
 	}
-	store, err := acquireStore(path, false)
+	store, err := acquireStore(path, false, schemaVersion(managed))
 	if err != nil {
 		return nil, persistenceError(err)
 	}
@@ -78,7 +91,7 @@ func Open(path string, inventory []Identity) (*DurableManager, error) {
 	seen := map[string]bool{}
 	for _, d := range s.devices {
 		id, exists := core.devices[d.Identity.UUID]
-		if !exists || seen[d.Identity.UUID] || id.Identity != d.Identity {
+		if !exists || seen[d.Identity.UUID] || id.Identity != d.Identity || id.managed != d.managed {
 			return nil, ErrIdentity
 		}
 		seen[d.Identity.UUID] = true
@@ -134,12 +147,12 @@ func (m *DurableManager) applyLocked(change func(*Manager) error) error {
 }
 
 func (m *DurableManager) Snapshot() []DurableStatus {
- _,states:=m.View()
- return states
+	_, states := m.View()
+	return states
 }
 
 // View returns revision and states from the same locked snapshot.
-func (m *DurableManager) View()(int64,[]DurableStatus){
+func (m *DurableManager) View() (int64, []DurableStatus) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	states := m.core.Snapshot()
@@ -147,12 +160,19 @@ func (m *DurableManager) View()(int64,[]DurableStatus){
 	for _, s := range states {
 		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery})
 	}
-	return m.revision,result
+	return m.revision, result
 }
 
 func (m *DurableManager) SetEnabled(uuid string, enabled bool) error {
 	return m.apply(func(c *Manager) error { return c.SetEnabled(uuid, enabled) })
 }
+
+// setExternalPermission is an internal durable transition, not a command
+// protocol. It uses precisely the lock and commit path of BeginClaim.
+func (m *DurableManager) setExternalPermission(uuid string, allowed bool) error {
+	return m.apply(func(c *Manager) error { return c.setExternalPermission(uuid, allowed) })
+}
+
 func (m *DurableManager) DrainAll() error {
 	return m.apply(func(c *Manager) error { c.DrainAll(); return nil })
 }
@@ -205,13 +225,19 @@ func (m *DurableManager) Close() error {
 var ErrRevision = errors.New("stale GPU state revision")
 
 // PermissionAt compares and commits under one authority lock.
-func(m *DurableManager) PermissionAt(revision int64,uuid string,enabled bool)error{
- m.mu.Lock();defer m.mu.Unlock()
- if m.revision!=revision{return ErrRevision}
- return m.applyLocked(func(c *Manager)error{return c.SetEnabled(uuid,enabled)})
+func (m *DurableManager) PermissionAt(revision int64, uuid string, enabled bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.revision != revision {
+		return ErrRevision
+	}
+	return m.applyLocked(func(c *Manager) error { return c.SetEnabled(uuid, enabled) })
 }
-func(m *DurableManager) DrainAt(revision int64)error{
- m.mu.Lock();defer m.mu.Unlock()
- if m.revision!=revision{return ErrRevision}
- return m.applyLocked(func(c *Manager)error{c.DrainAll();return nil})
+func (m *DurableManager) DrainAt(revision int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.revision != revision {
+		return ErrRevision
+	}
+	return m.applyLocked(func(c *Manager) error { c.DrainAll(); return nil })
 }
