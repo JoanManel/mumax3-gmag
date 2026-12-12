@@ -10,11 +10,14 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
 )
 
 type Config struct {
 	Origin, OriginID, OperationID, GPU, Credential, Job string
 	Timeout time.Duration
+	CAPEM []byte
 }
 
 type Proxy struct {
@@ -23,21 +26,20 @@ type Proxy struct {
 	transport *http.Transport
 	client *http.Client
 	base string
+	scheme string
 	failed atomic.Bool
 }
 
 // Start prepares one exclusive staging directory before returning a local
 // simulator input URL. It never retries a failed or ambiguous preparation.
 func Start(ctx context.Context,cfg Config)(*Proxy,error){
-	host,port,e:=net.SplitHostPort(cfg.Origin)
-	n,portErr:=strconv.Atoi(port)
-	if e!=nil||portErr!=nil||n<=0||n>65535||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||cfg.Timeout<=0||
-		!validID(cfg.OriginID)||!validID(cfg.OperationID)||len(cfg.Credential)!=64{
-		return nil,errors.New("invalid loopback attempt transport configuration")
+	if cfg.Timeout<=0||!validID(cfg.OriginID)||!validID(cfg.OperationID)||len(cfg.Credential)!=64{
+		return nil,errors.New("invalid attempt transport configuration")
 	}
-	if _,_,e=Scope(cfg.Job,"prepare","");e!=nil{return nil,e}
-	tr:=&http.Transport{DisableKeepAlives:true,Proxy:nil}
-	p:=&Proxy{cfg:cfg,transport:tr,client:&http.Client{Transport:tr,Timeout:cfg.Timeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
+	if _,_,e:=Scope(cfg.Job,"prepare","");e!=nil{return nil,e}
+	scheme,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM)
+	if e!=nil{return nil,e}
+	p:=&Proxy{cfg:cfg,scheme:scheme,transport:tr,client:peertransport.Client(tr,cfg.Timeout)}
 	resp,e:=p.call(ctx,"prepare","","",nil,0)
 	if e!=nil{tr.CloseIdleConnections();return nil,errors.New("attempt preparation uncertain")}
 	received,readErr:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
@@ -66,7 +68,7 @@ func(p *Proxy) Shutdown(ctx context.Context)error{
 }
 
 func(p *Proxy) call(ctx context.Context,action,name,size string,body io.Reader,length int64)(*http.Response,error){
-	u:=url.URL{Scheme:"http",Host:p.cfg.Origin,Path:Route}
+	u:=url.URL{Scheme:p.scheme,Host:p.cfg.Origin,Path:Route}
 	q:=url.Values{"action":{action},"path":{name}}
 	if size!=""{q.Set("size",size)}
 	u.RawQuery=q.Encode()
