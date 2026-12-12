@@ -49,10 +49,10 @@ func runProbe(ctx context.Context, timeout time.Duration, executable string, env
 	return stdout.buf.String(),nil
 }
 
-// Discover runs only the configured executables. The caller supplies the actual
+// Inventory runs only the configured inventory executable. The caller supplies the actual
 // inherited environment, explicit configured UUID order, and a per-command
 // timeout. Failure returns no bindings. Probe success is not a GPU reservation.
-func Discover(ctx context.Context, nvidiaSMI,mumax string, configured,parent []string, timeout time.Duration) ([]Binding,error) {
+func Inventory(ctx context.Context, nvidiaSMI string, configured,parent []string, timeout time.Duration) ([]Binding,error) {
 	var mask string
 	var set bool
 	for _,entry:=range parent {
@@ -68,6 +68,14 @@ func Discover(ctx context.Context, nvidiaSMI,mumax string, configured,parent []s
 	if err!=nil{return nil,err}
 	bindings,err:=Plan(configured,observed,mask,set)
 	if err!=nil{return nil,err}
+	return bindings,nil
+}
+
+// Discover additionally probes the configured simulator on each GPU. Use
+// only in an explicitly authorized initialization/maintenance window.
+func Discover(ctx context.Context,nvidiaSMI,mumax string,configured,parent []string,timeout time.Duration)([]Binding,error){
+ bindings,err:=Inventory(ctx,nvidiaSMI,configured,parent,timeout)
+ if err!=nil{return nil,err}
 	for _,binding:=range bindings {
 		env,err:=binding.ChildEnv(parent)
 		if err!=nil{return nil,err}
