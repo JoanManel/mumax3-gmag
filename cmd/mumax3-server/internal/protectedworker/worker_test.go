@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -103,4 +104,54 @@ func TestInitialHeartbeatFailurePreventsLaunch(t *testing.T){
 	state:=m.Snapshot()[0]
 	if e==nil||res.Published||!res.Child.StartedAt.IsZero()||state.Activity!=gpucontrol.Running||!state.Uncertain||state.Token!=res.Token||calls.Load()!=3{t.Fatal(res,e,state,calls.Load())}
 	if data,e:=os.ReadFile(res.LogPath);e!=nil||len(data)!=0{t.Fatal(string(data),e)}
+}
+
+func TestMain(m *testing.M){
+	if os.Getenv("GMAG_WORKER_BAD_IO")=="1"{
+		u,e:=url.Parse(os.Args[len(os.Args)-1])
+		if e!=nil||u.Hostname()!="127.0.0.1"{os.Exit(9)}
+		u.Path="/put"+u.Path
+		client:=http.Client{Timeout:2*time.Second,Transport:&http.Transport{Proxy:nil}}
+		resp,e:=client.Post(u.String(),"application/octet-stream",strings.NewReader("forbidden"))
+		if e!=nil{os.Exit(10)}
+		_ = resp.Body.Close()
+		if resp.StatusCode!=403{os.Exit(11)}
+		// Deliberately ignore the rejected write and report normal exit.
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestProxyErrorDespiteZeroExit(t *testing.T){
+	var terminal atomic.Int32
+	s:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		switch r.URL.Path{
+		case "/gmag/v1/grant","/gmag/v1/heartbeat":
+			var in origingrant.ClaimRequest
+			if e:=json.NewDecoder(r.Body).Decode(&in);e!=nil{t.Error(e);return}
+			rec:=origingrant.Record{Request:origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU},State:origingrant.Active,Job:"user/job.mx3",ExitStatus:-1}
+			if r.URL.Path=="/gmag/v1/heartbeat"{rec.HeartbeatNS=time.Now().UnixNano()}
+			_ = json.NewEncoder(w).Encode(origingrant.Reply{OriginID:in.OriginID,Found:true,Record:&rec})
+		case attemptfs.Route:
+			if r.URL.Query().Get("action")!="prepare"{t.Error("out-of-scope request reached origin");http.Error(w,"bad",500);return}
+			w.WriteHeader(200)
+		default:terminal.Add(1);http.Error(w,"unexpected terminal request",500)
+		}
+	}))
+	defer s.Close()
+	m,b,cfg:=fixture(t,s)
+	cfg.ParentEnv=append(os.Environ(),"GMAG_WORKER_BAD_IO=1")
+	// Avoid inherited CUDA restrictions in this synthetic subprocess test.
+	env:=[]string{}
+	for _,entry:=range cfg.ParentEnv{
+		k,_,_:=strings.Cut(entry,"=")
+		if strings.EqualFold(k,"CUDA_VISIBLE_DEVICES"){continue}
+		env=append(env,entry)
+	}
+	cfg.ParentEnv=env
+	res,e:=RunOnce(m,b,cfg)
+	state:=m.Snapshot()[0]
+	if e==nil||res.Child.ExitCode!=0||res.Published||res.ReportPath==""||!state.Uncertain||state.Activity!=gpucontrol.Finishing||terminal.Load()!=0{
+		t.Fatal(res,e,state,terminal.Load())
+	}
 }
