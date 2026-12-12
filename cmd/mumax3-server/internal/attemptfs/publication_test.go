@@ -2,6 +2,7 @@ package attemptfs
 
 import (
 	"database/sql"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -27,7 +28,10 @@ func publicationFixture(t *testing.T,exit int)(Store,*origingrant.Ledger,origing
 	if e=os.MkdirAll(filepath.Join(d,"empty"),0700);e!=nil{t.Fatal(e)}
 	if e=os.WriteFile(filepath.Join(d,"result.txt"),[]byte("synthetic"),0600);e!=nil{t.Fatal(e)}
 	m,e:=s.Manifest(job,op);if e!=nil{t.Fatal(e)}
-	r,e:=l.Seal(req,job,exit,m);if e!=nil{t.Fatal(e)}
+	log:=[]byte("synthetic process log")
+	if _,e=s.WriteWorkerLog(op,strings.NewReader(string(log)),int64(len(log)));e!=nil{t.Fatal(e)}
+	ev:=origingrant.TerminalEvidence{StartNS:1,DurationNS:2500000000,ExitCode:exit,LogSHA256:fmt.Sprintf("%x",sha256.Sum256(log)),LogBytes:int64(len(log))}
+	r,e:=l.Seal(req,job,exit,m,ev);if e!=nil{t.Fatal(e)}
 	return s,l,r,db
 }
 
@@ -39,7 +43,7 @@ func TestPublicationNormalAndReplay(t *testing.T){
 			if e!=nil||complete.State!=origingrant.Completed||complete.Manifest!=r.Manifest{t.Fatal(complete,e)}
 			again,e:=s.Publish(l,complete);if e!=nil||again!=complete{t.Fatal(again,e)}
 			out:=filepath.Join(s.InputRoot,"user","nested","job.out")
-			for name,want:=range map[string]string{"result.txt":"synthetic","exitstatus":fmt.Sprint(exit),receiptName:string(receipt(r))}{
+			for name,want:=range map[string]string{"result.txt":"synthetic","exitstatus":fmt.Sprint(exit),"stdout.txt":"synthetic process log","duration":"2500000000",receiptName:string(receipt(r))}{
 				b,e:=os.ReadFile(filepath.Join(out,name));if e!=nil||string(b)!=want{t.Fatal(name,string(b),e)}
 			}
 			if i,e:=os.Stat(filepath.Join(out,"empty"));e!=nil||!i.IsDir(){t.Fatal(i,e)}
