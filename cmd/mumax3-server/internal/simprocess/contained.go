@@ -60,7 +60,11 @@ func LauncherMain()int{
 // only after the trusted launcher reports a normal child exit and the
 // kernel authority verifies that its entire contained tree is empty.
 // The caller retains the token on every failure, including restart.
-func RunContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File)(result Result,err error){
+func RunContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File)(Result,error){
+ return runContained(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,nil)
+}
+
+func runContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func())(result Result,err error){
  result.ExitCode=-1
  spec:=launchSpec{executable,workdir,gui,cache,input}
  if !validOperation(op)||!spec.valid(){return result,errors.New("invalid contained launch")}
@@ -85,6 +89,7 @@ func RunContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []
  sendErr:=json.NewEncoder(gate).Encode(spec)
  closeErr:=gate.Close()
  waitErr:=cmd.Wait()
+ if afterWait!=nil{afterWait()}
  // Keep caller-owned heartbeat and file proxy live until descendants exit.
  // No elapsed-time limit is permission to declare the resource free.
  for{
