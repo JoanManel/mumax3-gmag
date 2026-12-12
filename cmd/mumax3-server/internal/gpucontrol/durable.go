@@ -3,6 +3,7 @@ package gpucontrol
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 )
 
@@ -23,13 +24,14 @@ func (s DurableStatus) externalDrained() bool { return s.Healthy && s.Status.ext
 // Network I/O and simulator execution remain outside the manager. Not wired to
 // the server; inventory and external observations are supplied by the caller.
 type DurableManager struct {
-	mu       sync.Mutex
-	core     *Manager
-	store    *sqliteStore
-	revision int64
-	recovery bool
-	fault    error
-	closed   bool
+	mu              sync.Mutex
+	core            *Manager
+	store           *sqliteStore
+	revision        int64
+	controlRevision int64
+	recovery        bool
+	fault           error
+	closed          bool
 }
 
 func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersistence, err) }
@@ -104,7 +106,7 @@ func openWithMode(path string, inventory []Identity, managed []string) (*Durable
 		core.devices[d.Identity.UUID] = d
 	}
 	core.sequence = s.sequence
-	m := &DurableManager{core: core, store: store, revision: s.revision, recovery: s.dirty || s.recovery}
+	m := &DurableManager{core: core, store: store, revision: s.revision, controlRevision: s.controlRevision, recovery: s.dirty || s.recovery}
 	if err = m.commit(core); err != nil {
 		return nil, err
 	}
@@ -113,11 +115,26 @@ func openWithMode(path string, inventory []Identity, managed []string) (*Durable
 }
 
 func (m *DurableManager) commit(candidate *Manager) error {
-	if err := m.store.save(candidate, m.revision, true, m.recovery); err != nil {
+	return m.commitWithReceipt(candidate, nil)
+}
+
+func (m *DurableManager) commitWithReceipt(candidate *Manager, receipt *externalReceipt) error {
+	nextControl := m.controlRevision
+	if m.store.version == 3 && (receipt != nil || permissionChanged(m.core, candidate)) {
+		if nextControl == math.MaxInt64 {
+			return ErrPersistence
+		}
+		nextControl++
+	}
+	if receipt != nil && (m.store.version != 3 || receipt.Before != m.controlRevision || receipt.After != nextControl) {
+		return ErrState
+	}
+	if err := m.store.save(candidate, m.revision, true, m.recovery, m.controlRevision, nextControl, receipt); err != nil {
 		m.fault = persistenceError(err)
 		return m.fault
 	}
 	m.revision++
+	m.controlRevision = nextControl
 	m.core = candidate
 	return nil
 }
@@ -136,14 +153,20 @@ func (m *DurableManager) applyLocked(change func(*Manager) error) error {
 		return ErrBlocked
 	}
 	// Clone the existing state machine, then publish only after commit.
-	candidate := &Manager{sequence: m.core.sequence, devices: make(map[string]Status, len(m.core.devices))}
-	for k, v := range m.core.devices {
-		candidate.devices[k] = v
-	}
+	candidate := m.cloneCore()
 	if err := change(candidate); err != nil {
 		return err
 	}
 	return m.commit(candidate)
+}
+
+// Caller holds the durable manager lock.
+func (m *DurableManager) cloneCore() *Manager {
+	candidate := &Manager{sequence: m.core.sequence, devices: make(map[string]Status, len(m.core.devices))}
+	for k, v := range m.core.devices {
+		candidate.devices[k] = v
+	}
+	return candidate
 }
 
 func (m *DurableManager) Snapshot() []DurableStatus {
@@ -155,22 +178,27 @@ func (m *DurableManager) Snapshot() []DurableStatus {
 func (m *DurableManager) View() (int64, []DurableStatus) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.revision, m.snapshotLocked()
+}
+
+// controlView is a coherent internal observation, not an external API.
+func (m *DurableManager) controlView() (string, int64, []DurableStatus) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.store.storeID, m.controlRevision, m.snapshotLocked()
+}
+
+func (m *DurableManager) snapshotLocked() []DurableStatus {
 	states := m.core.Snapshot()
 	result := make([]DurableStatus, 0, len(states))
 	for _, s := range states {
 		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery})
 	}
-	return m.revision, result
+	return result
 }
 
 func (m *DurableManager) SetEnabled(uuid string, enabled bool) error {
 	return m.apply(func(c *Manager) error { return c.SetEnabled(uuid, enabled) })
-}
-
-// setExternalPermission is an internal durable transition, not a command
-// protocol. It uses precisely the lock and commit path of BeginClaim.
-func (m *DurableManager) setExternalPermission(uuid string, allowed bool) error {
-	return m.apply(func(c *Manager) error { return c.setExternalPermission(uuid, allowed) })
 }
 
 func (m *DurableManager) DrainAll() error {
@@ -212,7 +240,7 @@ func (m *DurableManager) Close() error {
 	}
 	m.closed = true
 	if m.fault == nil {
-		if err := m.store.save(m.core, m.revision, false, m.recovery); err != nil {
+		if err := m.store.save(m.core, m.revision, false, m.recovery, m.controlRevision, m.controlRevision, nil); err != nil {
 			m.fault = persistenceError(err)
 		}
 	}
