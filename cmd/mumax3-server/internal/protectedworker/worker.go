@@ -66,7 +66,7 @@ func validHex(s string,n int)bool{
 	return e==nil&&len(b)==n&&hex.EncodeToString(b)==s
 }
 
-func validate(cfg Config,b gpubinding.Binding)([]string,error){
+func CheckConfig(cfg Config)error{
 	host,port,e:=net.SplitHostPort(cfg.Origin)
 	n,pe:=strconv.Atoi(port)
 	if e!=nil||pe!=nil||n<=0||n>65535||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||
@@ -74,13 +74,18 @@ func validate(cfg Config,b gpubinding.Binding)([]string,error){
 		strings.TrimSpace(cfg.Worker)!=cfg.Worker||strings.IndexFunc(cfg.Worker,unicode.IsControl)>=0||
 		cfg.RequestTimeout<=0||cfg.HeartbeatInterval<=0||!filepath.IsAbs(cfg.Executable)||
 		!filepath.IsAbs(cfg.WorkDir)||!filepath.IsAbs(cfg.SpoolDir){
-		return nil,errors.New("invalid loopback worker configuration")
+		return errors.New("invalid loopback worker configuration")
 	}
 	for _,dir:=range []string{cfg.WorkDir,cfg.SpoolDir}{
-		info,e:=os.Stat(dir);if e!=nil{return nil,e}
-		if !info.IsDir(){return nil,errors.New("worker directory required")}
+		info,e:=os.Stat(dir);if e!=nil{return e}
+		if !info.IsDir(){return errors.New("worker directory required")}
 	}
-	return b.ChildEnv(cfg.ParentEnv)
+	return nil
+}
+
+func validate(cfg Config,b gpubinding.Binding)([]string,error){
+ if e:=CheckConfig(cfg);e!=nil{return nil,e}
+ return b.ChildEnv(cfg.ParentEnv)
 }
 
 type client struct {
