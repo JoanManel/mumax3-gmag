@@ -56,10 +56,12 @@ type Status struct {
 	Peer       string
 	JobID      string
 	Diagnostic string
+	managed bool
+	externalAllowed bool
 }
 
 func (s Status) Eligible() bool {
-	return s.Enabled && s.Activity == Idle && !s.Uncertain && s.Token == (Token{})
+	return s.Enabled && (!s.managed || s.externalAllowed) && s.Activity == Idle && !s.Uncertain && s.Token == (Token{})
 }
 func (s Status) Drained() bool {
 	return !s.Enabled && s.Activity == Idle && !s.Uncertain && s.Token == (Token{})
@@ -161,7 +163,9 @@ func (m *Manager) transition(token Token, change func(*Status) error) error {
 	m.devices[token.UUID] = s
 	return nil
 }
-func clear(s *Status) { *s = Status{Identity: s.Identity, Enabled: s.Enabled, Activity: Idle} }
+func clear(s *Status) {
+	*s = Status{Identity: s.Identity, Enabled: s.Enabled, Activity: Idle, managed: s.managed, externalAllowed: s.externalAllowed}
+}
 
 // ResolveClaim retains an accepted ID even if admission was disabled in flight.
 func (m *Manager) ResolveClaim(token Token, outcome Outcome, jobID string) error {
