@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -191,15 +192,27 @@ func TestHostedProtectedOrigin(t *testing.T){
 	call("POST","/gmag/v1/heartbeat",testWorker,req(3),409)
 	if e=proxy.Shutdown(ctx);e!=nil{t.Fatal(e)}
 	exit:=0
-	sealReq:=terminalRequest{OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,ExitStatus:&exit}
+	logBytes:=[]byte("synthetic worker stdout")
+	logReq,e:=http.NewRequest("POST","http://"+addr+"/gmag/v1/worker-log",bytes.NewReader(logBytes));if e!=nil{t.Fatal(e)}
+	logReq.Header.Set("Authorization","Bearer "+testWorker)
+	logReq.Header.Set(attemptfs.OriginHeader,id)
+	logReq.Header.Set(attemptfs.OperationHeader,req(4).OperationID)
+	logReq.Header.Set(attemptfs.GPUHeader,fixtureGPU)
+	logResp,e:=hostedHTTP.Do(logReq);if e!=nil{t.Fatal(e)}
+	_ = logResp.Body.Close()
+	if logResp.StatusCode!=200{t.Fatal(logResp.StatusCode)}
+	evidence:=origingrant.TerminalEvidence{StartNS:time.Now().UnixNano(),DurationNS:2500000000,ExitCode:0,LogSHA256:fmt.Sprintf("%x",sha256.Sum256(logBytes)),LogBytes:int64(len(logBytes))}
+	sealReq:=terminalRequest{OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,ExitStatus:&exit,Evidence:&evidence}
 	call("POST","/gmag/v1/seal",testOther,sealReq,409)
 	sealed:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
 	if sealed.Record==nil||sealed.Record.State!=origingrant.Sealed||sealed.Record.ExitStatus!=0||sealed.Record.Manifest.Files!=2||sealed.Record.Manifest.Bytes<=10||len(sealed.Record.Manifest.SHA256)!=64{t.Fatal(sealed)}
 	replaySeal:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
 	if replaySeal.Record==nil||*replaySeal.Record!=*sealed.Record{t.Fatal(replaySeal)}
 	exit=1
+	evidence.ExitCode=7
 	call("POST","/gmag/v1/seal",testWorker,sealReq,409)
 	exit=0
+	evidence.ExitCode=0
 	call("POST","/gmag/v1/heartbeat",testWorker,req(4),409)
 	fileCall(testWorker,req(4),"read",r.Record.Job,409)
 	fileCall(testWorker,req(4),"put","user/nested/c.out/table.txt",409)
@@ -220,7 +233,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	again:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
 	if again.Record==nil||*again.Record!=*published.Record{t.Fatal(again)}
 	finalOut:=filepath.Join(root,"user","nested","c.out")
-	for name,want:=range map[string]string{"table.txt":"row1\nrow2\n","exitstatus":"0"}{
+	for name,want:=range map[string]string{"table.txt":"row1\nrow2\n","exitstatus":"0","stdout.txt":string(logBytes),"duration":"2500000000"}{
 		b,e:=os.ReadFile(filepath.Join(finalOut,name));if e!=nil||string(b)!=want{t.Fatal(name,string(b),e)}
 	}
 	if b,e:=os.ReadFile(filepath.Join(finalOut,"mock-result.txt"));e!=nil||!strings.Contains(string(b),"SYNTHETIC TEST ONLY"){t.Fatal(string(b),e)}
