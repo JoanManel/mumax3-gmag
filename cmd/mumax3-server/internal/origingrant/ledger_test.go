@@ -170,6 +170,8 @@ func TestAbruptOriginDeath(t *testing.T){
 	_,e=l.Decide(request(l,3),"user/job.mx3");expect(t,e,ErrReserved)
 }
 
+func testEvidence(exit int)TerminalEvidence{return TerminalEvidence{StartNS:1,DurationNS:2500000000,ExitCode:exit,LogSHA256:strings.Repeat("a",64),LogBytes:3}}
+
 func TestHeartbeatAndSeal(t *testing.T){
 	l,db,root:=fixture(t)
 	req:=request(l,1)
@@ -179,13 +181,13 @@ func TestHeartbeatAndSeal(t *testing.T){
 	other:=req;other.Worker="other"
 	_,e=l.Heartbeat(other);expect(t,e,ErrIdentity)
 	manifest:=Manifest{SHA256:strings.Repeat("a",64),Files:2,Bytes:17}
-	r,e:=l.Seal(req,"user/job.mx3",0,manifest);check(t,e)
+	r,e:=l.Seal(req,"user/job.mx3",0,manifest,testEvidence(0));check(t,e)
 	if r.State!=Sealed||r.ExitStatus!=0||r.Manifest!=manifest||r.HeartbeatNS!=b.HeartbeatNS{t.Fatal(r)}
-	again,e:=l.Seal(req,"user/job.mx3",0,manifest);check(t,e)
+	again,e:=l.Seal(req,"user/job.mx3",0,manifest,testEvidence(0));check(t,e)
 	if r!=again{t.Fatal(r,again)}
-	_,e=l.Seal(req,"user/job.mx3",1,manifest);expect(t,e,ErrState)
+	_,e=l.Seal(req,"user/job.mx3",1,manifest,testEvidence(7));expect(t,e,ErrState)
 	manifest.Bytes++
-	_,e=l.Seal(req,"user/job.mx3",0,manifest);expect(t,e,ErrState)
+	_,e=l.Seal(req,"user/job.mx3",0,manifest,testEvidence(0));expect(t,e,ErrState)
 	_,e=l.Heartbeat(req);expect(t,e,ErrState)
 	_,e=l.RecordCompletion(req,"user/job.mx3",0);expect(t,e,ErrState)
 	_,e=l.Decide(request(l,2),"user/job.mx3");expect(t,e,ErrReserved)
@@ -201,7 +203,7 @@ func TestSealPersistenceFailure(t *testing.T){
 	req:=request(l,1)
 	_,e:=l.Decide(req,"user/job.mx3");check(t,e)
 	_,e=l.conn.SQL.Exec("CREATE TRIGGER reject_seal BEFORE UPDATE ON grants WHEN NEW.state='sealed' BEGIN SELECT RAISE(ABORT,'injected error'); END");check(t,e)
-	_,e=l.Seal(req,"user/job.mx3",0,Manifest{SHA256:strings.Repeat("a",64)});expect(t,e,ErrPersistence)
+	_,e=l.Seal(req,"user/job.mx3",0,Manifest{SHA256:strings.Repeat("a",64)},testEvidence(0));expect(t,e,ErrPersistence)
 	_,_,e=l.Lookup(req);expect(t,e,ErrPersistence)
 	expect(t,l.Close(),ErrPersistence)
 	l,e=Open(db,root);check(t,e);defer l.Close()
