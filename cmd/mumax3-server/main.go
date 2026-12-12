@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
 	"github.com/mumax/3/httpfs"
 	"github.com/mumax/3/util"
 )
@@ -52,6 +53,7 @@ func WUnlock() { global_lock.Unlock() }
 const GUI_PORT = 35367 // base port number for GUI (to be incremented by GPU number)
 
 func main() {
+	if len(os.Args)==2&&os.Args[1]==simprocess.LauncherArg{os.Exit(simprocess.LauncherMain())}
 	flag.Parse()
 
 	rootAuthority, root, rootErr := acquireJobRoot()
