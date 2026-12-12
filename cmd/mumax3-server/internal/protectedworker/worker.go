@@ -85,9 +85,11 @@ type client struct {
 	http *http.Client
 }
 
-func(c client) call(route string,req origingrant.Request,exit *int)(origingrant.Record,error){
+func(c client) call(route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
 	var out origingrant.Reply
-	body,e:=json.Marshal(origingrant.TerminalRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU,ExitStatus:exit})
+	in:=origingrant.TerminalRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU,ExitStatus:exit}
+	if len(evidence)==1{in.Evidence=&evidence[0]}
+	body,e:=json.Marshal(in)
 	if e!=nil{return origingrant.Record{},e}
 	// Grant/query have a smaller strict wire schema without ExitStatus.
 	if route=="grant"||route=="query"{
@@ -118,7 +120,7 @@ func(c client) call(route string,req origingrant.Request,exit *int)(origingrant.
 }
 
 func noGrant(r origingrant.Record)bool{
-	return r.State==origingrant.NoGrant&&r.Job==""&&r.ExitStatus==-1&&r.HeartbeatNS==0&&r.Diagnostic==""&&r.Manifest==(origingrant.Manifest{})
+	return r.State==origingrant.NoGrant&&r.Job==""&&r.ExitStatus==-1&&r.HeartbeatNS==0&&r.Diagnostic==""&&r.Manifest==(origingrant.Manifest{})&&r.Terminal==(origingrant.TerminalEvidence{})
 }
 func active(r origingrant.Record,job string)bool{
 	return r.State==origingrant.Active&&r.Job==job&&r.ExitStatus==-1&&r.Diagnostic==""&&r.Manifest==(origingrant.Manifest{})
@@ -216,11 +218,13 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	childErr:=err
 	if childErr==nil{err=m.Finish(token)}
 	// Keep the report even when a heartbeat or a transport request failed.
+	var evidence origingrant.TerminalEvidence
 	if logErr==nil&&!result.Child.StartedAt.IsZero(){
 		var h string
 		var n int64
 		h,n,logErr=hashFile(result.LogPath)
 		if logErr==nil{
+			evidence=origingrant.TerminalEvidence{StartNS:result.Child.StartedAt.UnixNano(),DurationNS:int64(result.Child.Duration),ExitCode:result.Child.ExitCode,LogSHA256:h,LogBytes:n}
 			logErr=writeJSON(prefix+".report.json",report{1,peer,req,grant.Job,result.Child,h,n})
 			if logErr==nil{result.ReportPath=prefix+".report.json"}
 		}
@@ -228,9 +232,11 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	if err=errors.Join(err,childErr,hbErr,closeErr,logErr,proxy.Err());err!=nil{return result,err}
 	exit:=0
 	if result.Child.ExitCode!=0{exit=1}
-	seal,err:=c.call("seal",req,&exit)
+	if !evidence.Valid(exit){return result,errors.New("invalid measured terminal evidence")}
+	if err=c.uploadLog(req,result.LogPath,evidence.LogBytes);err!=nil{return result,err}
+	seal,err:=c.call("seal",req,&exit,evidence)
 	if err!=nil{return result,err}
-	if !sealed(seal,grant.Job,exit){return result,errors.New("invalid protected seal receipt")}
+	if !sealed(seal,grant.Job,exit)||seal.Terminal!=evidence{return result,errors.New("invalid protected seal receipt")}
 	done,err:=c.call("publish",req,nil)
 	if err!=nil{return result,err}
 	expected:=seal
@@ -255,4 +261,24 @@ func writeJSON(name string,v any)error{
 	if e!=nil{return e}
 	e=json.NewEncoder(f).Encode(v)
 	return errors.Join(e,f.Sync(),f.Close())
+}
+
+func(c client) uploadLog(req origingrant.Request,name string,size int64)error{
+ f,e:=os.Open(name);if e!=nil{return e};defer f.Close()
+ u:=url.URL{Scheme:"http",Host:c.cfg.Origin,Path:"/gmag/v1/worker-log"}
+ var body io.Reader=f
+ if size==0{body=http.NoBody}
+ r,e:=http.NewRequestWithContext(context.Background(),http.MethodPost,u.String(),body)
+ if e!=nil{return e}
+ r.ContentLength=size
+ r.Header.Set("Authorization","Bearer "+c.cfg.Credential)
+ r.Header.Set(attemptfs.OriginHeader,req.OriginID)
+ r.Header.Set(attemptfs.OperationHeader,req.OperationID)
+ r.Header.Set(attemptfs.GPUHeader,req.GPU)
+ resp,e:=c.http.Do(r);if e!=nil{return e}
+ defer resp.Body.Close()
+ n,e:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
+ if e!=nil{return e}
+ if resp.StatusCode!=200||n!=0{return errors.New("worker log upload not acknowledged")}
+ return nil
 }
