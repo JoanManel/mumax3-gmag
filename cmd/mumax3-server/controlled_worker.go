@@ -20,6 +20,7 @@ import (
  "github.com/mumax/3/cmd/mumax3-server/internal/gpubinding"
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
  "github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
+ "github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
  "github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
  "github.com/mumax/3/cmd/mumax3-server/internal/workerloop"
 )
@@ -28,7 +29,7 @@ var workerConfigPath=flag.String("worker-config","","Private absolute JSON confi
 var workerInitialize=flag.Bool("worker-init",false,"Explicit maintenance initialization of worker DB; probes configured GPUs then exits")
 
 type configuredOrigin struct {
- Address, OriginID, Worker, Credential string
+ Address, OriginID, Worker, Credential, CAFile string
 }
 type workerSettings struct {
  Database, NvidiaSMI, Executable, WorkDir, SpoolDir, Cache, CgroupRoot string
@@ -71,7 +72,9 @@ func runControlledWorker()error{
  for _,o:=range settings.Origins{
   if seen[o.OriginID]||o.Credential==settings.AdminToken{return errors.New("duplicate origin or shared admin credential")}
   seen[o.OriginID]=true
-  c:=protectedworker.Config{Origin:o.Address,OriginID:o.OriginID,Worker:o.Worker,Credential:o.Credential,
+  var ca []byte
+  if o.CAFile!=""{ca,e=peertransport.ReadCA(o.CAFile);if e!=nil{return e}}
+  c:=protectedworker.Config{CAPEM:ca,Origin:o.Address,OriginID:o.OriginID,Worker:o.Worker,Credential:o.Credential,
    Executable:settings.Executable,WorkDir:settings.WorkDir,SpoolDir:settings.SpoolDir,Cache:settings.Cache,
    ParentEnv:env,Contain:true,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,HeartbeatInterval:heartbeat}
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
