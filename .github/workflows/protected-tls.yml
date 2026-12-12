@@ -11,7 +11,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
       CGO_ENABLED: '0'
@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
-          go-version: '1.26.8'
+          go-version: '1.26.12'
           cache: false
       - name: Protected TLS and regressions
         shell: bash
@@ -57,5 +57,10 @@ jobs:
           sudo mkdir "$cg"
           trap 'sudo rmdir "$cg"' EXIT
           sudo env GMAG_CGROUP_TEST_ROOT="$cg" "$RUNNER_TEMP/simprocess.test" -test.v -test.run '^TestContainedDescendant$' -test.timeout=60s
-          sudo env GMAG_CGROUP_TEST_ROOT="$cg" GMAG_SERVER_BIN="$RUNNER_TEMP/server.exe" GMAG_MOCK_BIN="$RUNNER_TEMP/mock.exe" "$RUNNER_TEMP/server.test" -test.v -test.run '^TestHosted(ProtectedOrigin|TLSOriginWorker) -test.timeout=120s
- -test.timeout=120s
+          sudo env GMAG_CGROUP_TEST_ROOT="$cg" GMAG_SERVER_BIN="$RUNNER_TEMP/server.exe" GMAG_MOCK_BIN="$RUNNER_TEMP/mock.exe" "$RUNNER_TEMP/server.test" -test.v -test.run '^TestHosted(ProtectedOrigin|TLSOriginWorker)$' -test.timeout=120s
+      - name: Known vulnerability scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./cmd/mumax3-server
+          git diff --exit-code -- go.mod go.sum
