@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"sync"
+
+	"github.com/mumax/3/cmd/mumax3-server/internal/continuity"
 )
 
 // DurableStatus deliberately blocks eligibility and drain acknowledgements when
@@ -44,7 +46,7 @@ func Initialize(path string, inventory []Identity) (*DurableManager, error) {
 // initializeWithMode is private: no runtime configuration or external API may
 // select managed devices until the receipt and recovery protocol is ready.
 func initializeWithMode(path string, inventory []Identity, managed []string) (*DurableManager, error) {
-	return initializeMode(path, inventory, managed, nil)
+	return initializeMode(path, inventory, managed, nil, "")
 }
 
 func initializeEnrolled(path string, inventory []Identity, spec enrollmentSpec) (*DurableManager, error) {
@@ -52,9 +54,19 @@ func initializeEnrolled(path string, inventory []Identity, spec enrollmentSpec) 
 	if err != nil {
 		return nil, err
 	}
-	return initializeMode(path, inventory, e.devices, e)
+	return initializeMode(path, inventory, e.devices, e, "")
 }
-func initializeMode(path string, inventory []Identity, managed []string, e *effectiveEnrollment) (*DurableManager, error) {
+func initializeProtected(path, marker string, inventory []Identity, spec enrollmentSpec) (*DurableManager, error) {
+	if marker == "" {
+		return nil, ErrIdentity
+	}
+	e, err := validateEnrollment(spec, inventory)
+	if err != nil {
+		return nil, err
+	}
+	return initializeMode(path, inventory, e.devices, e, marker)
+}
+func initializeMode(path string, inventory []Identity, managed []string, e *effectiveEnrollment, marker string) (*DurableManager, error) {
 	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
@@ -63,11 +75,21 @@ func initializeMode(path string, inventory []Identity, managed []string, e *effe
 	if e != nil {
 		version = 4
 	}
+	if marker != "" {
+		version = 5
+	}
 	store, err := acquireStore(path, true, version)
 	if err != nil {
 		return nil, persistenceError(err)
 	}
 	store.enrollment = e
+	if version == 5 {
+		store.witness, err = continuity.Bind(path, marker)
+		if err != nil {
+			_ = store.close()
+			return nil, persistenceError(err)
+		}
+	}
 	if err = store.initialize(core); err != nil {
 		_ = store.close()
 		return nil, persistenceError(err)
@@ -85,16 +107,26 @@ func Open(path string, inventory []Identity) (*DurableManager, error) {
 // openWithMode requires the same managed subset as durable initialization.
 // Public Open intentionally accepts only legacy, unmanaged schema v1.
 func openWithMode(path string, inventory []Identity, managed []string) (*DurableManager, error) {
-	return openMode(path, inventory, managed, nil)
+	return openMode(path, inventory, managed, nil, "")
 }
 func openEnrolled(path string, inventory []Identity, spec enrollmentSpec) (*DurableManager, error) {
 	e, err := validateEnrollment(spec, inventory)
 	if err != nil {
 		return nil, err
 	}
-	return openMode(path, inventory, e.devices, e)
+	return openMode(path, inventory, e.devices, e, "")
 }
-func openMode(path string, inventory []Identity, managed []string, e *effectiveEnrollment) (*DurableManager, error) {
+func openProtected(path, marker string, inventory []Identity, spec enrollmentSpec) (*DurableManager, error) {
+	if marker == "" {
+		return nil, ErrIdentity
+	}
+	e, err := validateEnrollment(spec, inventory)
+	if err != nil {
+		return nil, err
+	}
+	return openMode(path, inventory, e.devices, e, marker)
+}
+func openMode(path string, inventory []Identity, managed []string, e *effectiveEnrollment, marker string) (*DurableManager, error) {
 	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
@@ -102,6 +134,9 @@ func openMode(path string, inventory []Identity, managed []string, e *effectiveE
 	version := schemaVersion(managed)
 	if e != nil {
 		version = 4
+	}
+	if marker != "" {
+		version = 5
 	}
 	store, err := acquireStore(path, false, version)
 	if err != nil {
@@ -114,6 +149,12 @@ func openMode(path string, inventory []Identity, managed []string, e *effectiveE
 		}
 	}()
 	store.enrollment = e
+	if version == 5 {
+		store.witness, err = continuity.Bind(path, marker)
+		if err != nil {
+			return nil, persistenceError(err)
+		}
+	}
 	s, err := store.read()
 	if err != nil {
 		return nil, persistenceError(err)
@@ -137,6 +178,11 @@ func openMode(path string, inventory []Identity, managed []string, e *effectiveE
 		core.devices[d.Identity.UUID] = d
 	}
 	core.sequence = s.sequence
+	if version == 5 {
+		if err = store.startEpoch(s); err != nil {
+			return nil, persistenceError(err)
+		}
+	}
 	m := &DurableManager{core: core, store: store, revision: s.revision, controlRevision: s.controlRevision, recovery: s.dirty || s.recovery}
 	if err = m.commit(core); err != nil {
 		return nil, err
@@ -161,7 +207,7 @@ func (m *DurableManager) commitWithReceipt(candidate *Manager, receipt *external
 	if receipt != nil && (m.store.version < 3 || receipt.Before != m.controlRevision || receipt.After != nextControl) {
 		return ErrState
 	}
-	recovery := m.recovery || (m.store.version == 4 && nextControl == math.MaxInt64)
+	recovery := m.recovery || (m.store.version >= 4 && nextControl == math.MaxInt64)
 	if err := m.store.save(candidate, m.revision, true, recovery, m.controlRevision, nextControl, receipt); err != nil {
 		m.fault = persistenceError(err)
 		return m.fault
@@ -179,9 +225,19 @@ func (m *DurableManager) apply(change func(*Manager) error) error {
 	return m.applyLocked(change)
 }
 
-func (m *DurableManager) applyLocked(change func(*Manager) error) error {
+func (m *DurableManager) checkContinuityLocked() error {
 	if m.closed || m.fault != nil {
 		return ErrPersistence
+	}
+	if err := m.store.verifyRunning(); err != nil {
+		m.fault = persistenceError(err)
+		return m.fault
+	}
+	return nil
+}
+func (m *DurableManager) applyLocked(change func(*Manager) error) error {
+	if err := m.checkContinuityLocked(); err != nil {
+		return err
 	}
 	if m.recovery {
 		return ErrBlocked
@@ -223,6 +279,9 @@ func (m *DurableManager) controlView() (string, int64, []DurableStatus) {
 }
 
 func (m *DurableManager) snapshotLocked() []DurableStatus {
+	if !m.closed && m.fault == nil {
+		_ = m.checkContinuityLocked()
+	}
 	states := m.core.Snapshot()
 	result := make([]DurableStatus, 0, len(states))
 	for _, s := range states {
@@ -273,6 +332,17 @@ func (m *DurableManager) Close() error {
 		return ErrPersistence
 	}
 	m.closed = true
+	if m.store.version == 5 && m.fault == nil {
+		if m.recovery {
+			m.fault = ErrBlocked
+		}
+		for _, d := range m.core.Snapshot() {
+			if d.Activity != Idle || d.Uncertain || d.Token != (Token{}) {
+				m.fault = ErrBlocked
+				break
+			}
+		}
+	}
 	if m.fault == nil {
 		if err := m.store.save(m.core, m.revision, false, m.recovery, m.controlRevision, m.controlRevision, nil); err != nil {
 			m.fault = persistenceError(err)

@@ -23,10 +23,10 @@ func (m *DurableManager) wirePermission(raw []byte) ([]byte, error) {
 	digest := coordwire.Digest(canonical)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed || m.fault != nil {
-		return nil, ErrPersistence
+	if err := m.checkContinuityLocked(); err != nil {
+		return nil, err
 	}
-	if m.recovery || m.store.version != 4 || m.store.enrollment == nil {
+	if m.recovery || m.store.version < 4 || m.store.enrollment == nil {
 		return nil, ErrBlocked
 	}
 	e := m.store.enrollment

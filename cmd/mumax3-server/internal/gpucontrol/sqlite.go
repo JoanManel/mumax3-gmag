@@ -10,6 +10,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/mumax/3/cmd/mumax3-server/internal/continuity"
 	"github.com/mumax/3/cmd/mumax3-server/internal/localdb"
 )
 
@@ -24,6 +25,9 @@ var schemaV3SQL string
 
 //go:embed schema_v4.sql
 var schemaV4SQL string
+
+//go:embed schema_v5.sql
+var schemaV5SQL string
 
 func schemaVersion(managed []string) int {
 	if len(managed) > 0 {
@@ -40,6 +44,8 @@ type sqliteStore struct {
 	version    int
 	storeID    string
 	enrollment *effectiveEnrollment
+	witness    *continuity.Witness
+	running    continuity.Record
 }
 
 type storeState struct {
@@ -82,7 +88,7 @@ func (s *sqliteStore) initialize(core *Manager) error {
 			return err
 		}
 	}
-	if s.version == 4 {
+	if s.version >= 4 {
 		if s.enrollment == nil {
 			return ErrState
 		}
@@ -90,6 +96,14 @@ func (s *sqliteStore) initialize(core *Manager) error {
 			return err
 		}
 		if _, err = tx.Exec("INSERT INTO effective_enrollment VALUES (1,?)", s.enrollment.canonical); err != nil {
+			return err
+		}
+	}
+	if s.version == 5 {
+		if s.witness == nil {
+			return ErrState
+		}
+		if _, err = tx.Exec(schemaV5SQL); err != nil {
 			return err
 		}
 	}
@@ -107,10 +121,20 @@ func (s *sqliteStore) initialize(core *Manager) error {
 			return err
 		}
 	}
+	var checkpoint continuity.Record
+	if s.version == 5 {
+		checkpoint, err = s.prepareCheckpoint(tx, "running")
+		if err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	s.storeID = storeID
+	if s.version == 5 {
+		return s.publishRunning(nil, checkpoint)
+	}
 	return nil
 }
 
@@ -167,7 +191,7 @@ func (s *sqliteStore) read() (storeState, error) {
 		}
 	}
 	s.storeID = storeID
-	if s.version == 4 {
+	if s.version >= 4 {
 		if err := s.checkEnrollment(s.db); err != nil {
 			return state, err
 		}
@@ -222,7 +246,7 @@ func (s *sqliteStore) read() (storeState, error) {
 	if err := rows.Close(); err != nil {
 		return state, err
 	}
-	if s.version == 4 {
+	if s.version >= 4 {
 		if err := s.validateWireLedger(state); err != nil {
 			return state, err
 		}
@@ -234,6 +258,12 @@ func (s *sqliteStore) read() (storeState, error) {
 // dirty flag and sequence, are part of the same transaction. The state machine
 // remains the authority for legal transitions; the DB enforces constraints.
 func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, controlRevision, nextControl int64, receipt *externalReceipt) error {
+	if err := s.verifyRunning(); err != nil {
+		return err
+	}
+	if s.version == 5 && !dirty && recovery {
+		return ErrBlocked
+	}
 	if revision == math.MaxInt64 || core.sequence > math.MaxInt64 {
 		return ErrPersistence
 	}
@@ -242,7 +272,7 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 		return err
 	}
 	defer tx.Rollback()
-	if s.version == 4 {
+	if s.version >= 4 {
 		if err := s.checkEnrollment(tx); err != nil {
 			return err
 		}
@@ -301,7 +331,7 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 		}
 	}
 	if receipt != nil {
-		if s.version == 4 {
+		if s.version >= 4 {
 			if err = s.validateWireReceipt(*receipt); err != nil {
 				return err
 			}
@@ -316,13 +346,35 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 			return err
 		}
 	}
-	return tx.Commit()
+	var checkpoint continuity.Record
+	if s.version == 5 && !dirty {
+		checkpoint, err = s.prepareCheckpoint(tx, "clean")
+		if err != nil {
+			return err
+		}
+	}
+	if err = s.verifyRunning(); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if s.version == 5 && !dirty {
+		if err = s.connection.VerifyLock(); err != nil {
+			return err
+		}
+		if err = s.witness.Publish(&s.running, checkpoint); err != nil {
+			return s.markRecovery(err)
+		}
+		return nil
+	}
+	return s.verifyRunning()
 }
 
 func (s *sqliteStore) receipt(operationID string) (externalReceipt, bool, error) {
 	var r externalReceipt
 	var err error
-	if s.version == 4 {
+	if s.version >= 4 {
 		err = s.db.QueryRow("SELECT operation_id,recipient_id,digest,before_revision,after_revision,body FROM external_receipts WHERE operation_id=?", operationID).Scan(&r.OperationID, &r.RecipientID, &r.Digest, &r.Before, &r.After, &r.Wire)
 	} else {
 		err = s.db.QueryRow("SELECT operation_id,recipient_id,digest,before_revision,after_revision FROM external_receipts WHERE operation_id=?", operationID).Scan(&r.OperationID, &r.RecipientID, &r.Digest, &r.Before, &r.After)
@@ -336,7 +388,7 @@ func (s *sqliteStore) receipt(operationID string) (externalReceipt, bool, error)
 	if r.OperationID != operationID || !validID(r.RecipientID) || !validDigest(r.Digest) || r.Before < 0 || r.After <= r.Before || r.After-r.Before != 1 {
 		return externalReceipt{}, false, ErrState
 	}
-	if s.version == 4 {
+	if s.version >= 4 {
 		if err := s.validateWireReceipt(r); err != nil {
 			return externalReceipt{}, false, err
 		}
