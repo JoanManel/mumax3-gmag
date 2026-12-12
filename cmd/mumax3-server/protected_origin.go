@@ -5,6 +5,7 @@ package main
 
 import (
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,9 @@ import (
 )
 
 var (
+	protectedCert = flag.String("protected-origin-cert","","External TLS certificate chain PEM")
+	protectedKey = flag.String("protected-origin-key","","External TLS private key PEM")
+	protectedIOTimeout = flag.Duration("protected-origin-io-timeout",30*time.Second,"Protected origin HTTP request I/O deadline")
 	protectedDB = flag.String("protected-origin", "", "Experimental loopback-only protected origin database (absolute path)")
 	protectedInit = flag.Bool("protected-origin-init", false, "Explicitly initialize a fresh protected root; requires verified legacy quiescence")
 	protectedCredentials = flag.String("protected-origin-credentials", "", "Absolute external credential JSON file")
@@ -265,14 +269,30 @@ func(p *protectedOrigin) replyError(w http.ResponseWriter,e error){
 }
 
 func runProtected(root string)error{
-	host,port,e:=net.SplitHostPort(thisAddr)
-	if e!=nil||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||port=="0"||!*flag_listenOnly{return errors.New("protected origin requires explicit loopback -listen-only")}
-	p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
-	defer p.ledger.Close()
-	if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
-	s:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
-	fmt.Println("protected origin listening",thisAddr)
-	return s.ListenAndServe()
+ host,port,e:=net.SplitHostPort(thisAddr)
+ ip:=net.ParseIP(host)
+ if e!=nil||ip==nil||ip.IsUnspecified()||port=="0"||!*flag_listenOnly||*protectedIOTimeout<=0{return errors.New("protected origin requires explicit IP -listen-only and positive I/O deadline")}
+ tlsEnabled:=*protectedCert!=""||*protectedKey!=""
+ if !tlsEnabled&&!ip.IsLoopback(){return errors.New("protected origin TLS required outside loopback")}
+ var tlsConfig *tls.Config
+ if tlsEnabled{
+  if *protectedCert==""||*protectedKey==""{return errors.New("complete origin TLS key pair required")}
+  certPath,e:=externalPath(root,*protectedCert);if e!=nil{return e}
+  keyPath,e:=externalPath(root,*protectedKey);if e!=nil{return e}
+  pair,e:=tls.LoadX509KeyPair(certPath,keyPath);if e!=nil{return e}
+  if pair.Leaf==nil{return errors.New("origin leaf certificate unavailable")}
+  if e=pair.Leaf.VerifyHostname(host);e!=nil{return e}
+  now:=time.Now()
+  if now.Before(pair.Leaf.NotBefore)||now.After(pair.Leaf.NotAfter){return errors.New("origin certificate outside validity")}
+  tlsConfig=&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{pair}}
+ }
+ if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
+ p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
+ defer p.ledger.Close()
+ server:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:*protectedIOTimeout,WriteTimeout:*protectedIOTimeout,IdleTimeout:30*time.Second,TLSConfig:tlsConfig,TLSNextProto:map[string]func(*http.Server,*tls.Conn,http.Handler){}}
+ fmt.Println("protected origin listening",thisAddr,"TLS",tlsEnabled)
+ if tlsEnabled{return server.ListenAndServeTLS("","")}
+ return server.ListenAndServe()
 }
 
 func(p *protectedOrigin) serveFile(w http.ResponseWriter,r *http.Request,worker string){
