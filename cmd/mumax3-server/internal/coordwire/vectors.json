@@ -1,0 +1,276 @@
+{
+  "contract_commit": "3bca6be2ec2a3c34b91f699004f45e115efae805",
+  "mapping": {
+    "values": [
+      "gmag-gpu-mapping/1",
+      "MuMax.A",
+      "Profile:1",
+      "9223372036854775807",
+      [
+        [
+          "Host-A",
+          "GPU-00000000-0000-0000-0000-000000000001"
+        ],
+        [
+          "Host-A",
+          "GPU-00000000-0000-0000-0000-000000000002"
+        ],
+        [
+          "host-b",
+          "GPU-00000000-0000-0000-0000-000000000003"
+        ]
+      ],
+      [
+        [
+          "Scope.A",
+          [
+            [
+              "Host-A",
+              "GPU-00000000-0000-0000-0000-000000000001"
+            ],
+            [
+              "Host-A",
+              "GPU-00000000-0000-0000-0000-000000000002"
+            ]
+          ]
+        ],
+        [
+          "scope:b",
+          [
+            [
+              "host-b",
+              "GPU-00000000-0000-0000-0000-000000000003"
+            ]
+          ]
+        ]
+      ]
+    ],
+    "canonical": "[\"gmag-gpu-mapping/1\",\"MuMax.A\",\"Profile:1\",\"9223372036854775807\",[[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000001\"],[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000002\"],[\"host-b\",\"GPU-00000000-0000-0000-0000-000000000003\"]],[[\"Scope.A\",[[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000001\"],[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000002\"]]],[\"scope:b\",[[\"host-b\",\"GPU-00000000-0000-0000-0000-000000000003\"]]]]]",
+    "sha256": "1ed5493c8ef12b248626e6d591e53c24efc69b1cac9ba3efa82fdb6538b7598b"
+  },
+  "operation": {
+    "protocol": "gmag-gpu-control/1",
+    "action": "deny",
+    "operation_id": "11111111-2222-3333-4444-555555555555",
+    "reservation_id": "22222222-3333-4444-5555-666666666666",
+    "authority_id": "Central-1",
+    "authority_lineage": "33333333-4444-5555-6666-777777777777",
+    "recipient_id": "MuMax.A",
+    "recipient_lineage": "44444444-5555-6666-7777-888888888888",
+    "expected_control_revision": "0",
+    "profile_id": "Profile:1",
+    "profile_revision": "9223372036854775807",
+    "mapping_digest": "1ed5493c8ef12b248626e6d591e53c24efc69b1cac9ba3efa82fdb6538b7598b",
+    "gpu_keys": [
+      [
+        "Host-A",
+        "GPU-00000000-0000-0000-0000-000000000001"
+      ],
+      [
+        "Host-A",
+        "GPU-00000000-0000-0000-0000-000000000002"
+      ],
+      [
+        "host-b",
+        "GPU-00000000-0000-0000-0000-000000000003"
+      ]
+    ],
+    "scope": [
+      "Scope.A",
+      "scope:b"
+    ]
+  },
+  "positive": [
+    {
+      "name": "deny-zero",
+      "override": {},
+      "canonical": "[\"gmag-gpu-control/1\",\"deny\",\"11111111-2222-3333-4444-555555555555\",\"22222222-3333-4444-5555-666666666666\",\"Central-1\",\"33333333-4444-5555-6666-777777777777\",\"MuMax.A\",\"44444444-5555-6666-7777-888888888888\",\"0\",\"Profile:1\",\"9223372036854775807\",\"1ed5493c8ef12b248626e6d591e53c24efc69b1cac9ba3efa82fdb6538b7598b\",[[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000001\"],[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000002\"],[\"host-b\",\"GPU-00000000-0000-0000-0000-000000000003\"]],[\"Scope.A\",\"scope:b\"]]",
+      "sha256": "760f070effe8f8f729872ee6e6125b7a435a21af4b5e78f14791b5bb7c4f60aa"
+    },
+    {
+      "name": "grant-max",
+      "override": {
+        "action": "grant",
+        "expected_control_revision": "9223372036854775807"
+      },
+      "canonical": "[\"gmag-gpu-control/1\",\"grant\",\"11111111-2222-3333-4444-555555555555\",\"22222222-3333-4444-5555-666666666666\",\"Central-1\",\"33333333-4444-5555-6666-777777777777\",\"MuMax.A\",\"44444444-5555-6666-7777-888888888888\",\"9223372036854775807\",\"Profile:1\",\"9223372036854775807\",\"1ed5493c8ef12b248626e6d591e53c24efc69b1cac9ba3efa82fdb6538b7598b\",[[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000001\"],[\"Host-A\",\"GPU-00000000-0000-0000-0000-000000000002\"],[\"host-b\",\"GPU-00000000-0000-0000-0000-000000000003\"]],[\"Scope.A\",\"scope:b\"]]",
+      "sha256": "4d349d950e02054fa938dc12c6e9cd7f0ffd9462650aa6ddf80ab1170464ac75"
+    }
+  ],
+  "invalid_operations": [
+    [
+      "protocol",
+      "gmag-gpu-control/2"
+    ],
+    [
+      "action",
+      "DENY"
+    ],
+    [
+      "operation_id",
+      "00000000-0000-0000-0000-000000000000"
+    ],
+    [
+      "operation_id",
+      "AAAAAAAA-2222-3333-4444-555555555555"
+    ],
+    [
+      "reservation_id",
+      "22222222333344445555666666666666"
+    ],
+    [
+      "authority_id",
+      "central/1"
+    ],
+    [
+      "authority_id",
+      "\u00e9"
+    ],
+    [
+      "authority_lineage",
+      null
+    ],
+    [
+      "recipient_lineage",
+      "00000000-0000-0000-0000-000000000000"
+    ],
+    [
+      "expected_control_revision",
+      "01"
+    ],
+    [
+      "expected_control_revision",
+      "-1"
+    ],
+    [
+      "expected_control_revision",
+      "+1"
+    ],
+    [
+      "expected_control_revision",
+      "9223372036854775808"
+    ],
+    [
+      "expected_control_revision",
+      0
+    ],
+    [
+      "expected_control_revision",
+      true
+    ],
+    [
+      "profile_revision",
+      "1.0"
+    ],
+    [
+      "mapping_digest",
+      "1ED5493C8EF12B248626E6D591E53C24EFC69B1CAC9BA3EFA82FDB6538B7598B"
+    ],
+    [
+      "gpu_keys",
+      []
+    ],
+    [
+      "gpu_keys",
+      [
+        [
+          "Host-A",
+          "GPU-00000000-0000-0000-0000-000000000002"
+        ],
+        [
+          "Host-A",
+          "GPU-00000000-0000-0000-0000-000000000001"
+        ],
+        [
+          "host-b",
+          "GPU-00000000-0000-0000-0000-000000000003"
+        ]
+      ]
+    ],
+    [
+      "gpu_keys",
+      [
+        [
+          "Host-A",
+          "GPU-00000000-0000-0000-0000-000000000001"
+        ],
+        [
+          "Host-A",
+          "GPU-00000000-0000-0000-0000-000000000001"
+        ],
+        [
+          "host-b",
+          "GPU-00000000-0000-0000-0000-000000000003"
+        ]
+      ]
+    ],
+    [
+      "gpu_keys",
+      [
+        [
+          "Host-A",
+          "0"
+        ]
+      ]
+    ],
+    [
+      "gpu_keys",
+      [
+        [
+          "Host-A",
+          "GPU-AAAAAAAA-0000-0000-0000-000000000001"
+        ]
+      ]
+    ],
+    [
+      "scope",
+      []
+    ],
+    [
+      "scope",
+      [
+        "scope:b",
+        "Scope.A"
+      ]
+    ],
+    [
+      "scope",
+      [
+        "Scope.A",
+        "Scope.A"
+      ]
+    ],
+    [
+      "scope",
+      "Scope.A"
+    ]
+  ],
+  "invalid_json_cases": [
+    "duplicate_key",
+    "unknown_key",
+    "missing_key",
+    "trailing_value",
+    "null_root",
+    "array_root",
+    "broken_json"
+  ],
+  "invalid_mappings": [
+    "unsorted_scope_bindings",
+    "duplicate_scope_binding",
+    "unsorted_gpu_keys",
+    "duplicate_gpu_key",
+    "empty_scope_gpu_keys",
+    "scope_gpu_not_in_union",
+    "union_gpu_not_in_scope"
+  ],
+  "uuid_conversion": [
+    [
+      "44444444-5555-6666-7777-888888888888",
+      "44444444555566667777888888888888"
+    ],
+    [
+      "abcdef01-2345-6789-abcd-ef0123456789",
+      "abcdef0123456789abcdef0123456789"
+    ]
+  ]
+}

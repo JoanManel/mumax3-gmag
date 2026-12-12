@@ -34,7 +34,7 @@ jobs:
           python gmag/tests/sqlite-schema/test_schema.py
           python gmag/tests/sqlite-schema/test_schema_v2.py
           python gmag/tests/sqlite-schema/test_schema_v3.py
-          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/workerloop ./cmd/mumax3-server/internal/protectedworker
+          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/workerloop ./cmd/mumax3-server/internal/protectedworker ./cmd/mumax3-server/internal/coordwire
           go vet -mod=readonly ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp
           go build -mod=readonly -o "$RUNNER_TEMP/server.exe" ./cmd/mumax3-server
       - name: Linux admission race detector
