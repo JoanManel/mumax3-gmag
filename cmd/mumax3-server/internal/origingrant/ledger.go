@@ -193,7 +193,7 @@ func(l *Ledger) Decide(req Request,candidate string)(Record,error){
 	}
 	if _,e=tx.Exec("INSERT INTO grants(operation_id,worker,gpu_uuid,job_path,job_key,state,grant_ns) VALUES(?,?,?,?,?,?,?)",req.OperationID,req.Worker,req.GPU,job,key,state,grantNS);e!=nil{return Record{},l.fail(e)}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}
-	return Record{Request:req,Job:candidate,State:state,ExitStatus:-1,Terminal:TerminalEvidence{ExitCode:-1}},nil
+	return Record{Request:req,Job:candidate,State:state,ExitStatus:-1},nil
 }
 
 // MarkUncertain does not release a path, even if the worker has disappeared.
