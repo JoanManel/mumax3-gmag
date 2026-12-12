@@ -17,12 +17,14 @@ type enrollmentSpec struct {
 	HostID           string
 	ConfigDigest     string
 	Profiles         [][]any
+	Control          *coordinationPolicy
 }
 type effectiveEnrollment struct {
 	canonical                                  string
 	authorityID, authorityLineage, recipientID string
 	profiles                                   map[string]coordwire.Mapping
 	devices                                    []string
+	control                                    *effectivePolicy
 }
 
 func validateEnrollment(s enrollmentSpec, inventory []Identity) (*effectiveEnrollment, error) {
@@ -77,7 +79,16 @@ func validateEnrollment(s enrollmentSpec, inventory []Identity) (*effectiveEnrol
 	// Canonical encoding includes configuration digest and exact UUID/slot inventory.
 	ids := append([]Identity(nil), inventory...)
 	sort.Slice(ids, func(i, j int) bool { return ids[i].UUID < ids[j].UUID })
-	raw, err := json.Marshal([]any{"gmag-mumax-enrollment/1", s.AuthorityID, s.AuthorityLineage, s.RecipientID, s.HostID, s.ConfigDigest, ids, ordered})
+	values := []any{"gmag-mumax-enrollment/1", s.AuthorityID, s.AuthorityLineage, s.RecipientID, s.HostID, s.ConfigDigest, ids, ordered}
+	if s.Control != nil {
+		policy, err := validatePolicy(*s.Control, e)
+		if err != nil {
+			return nil, err
+		}
+		e.control = policy
+		values = append(values, policy.canonical)
+	}
+	raw, err := json.Marshal(values)
 	if err != nil {
 		return nil, err
 	}
