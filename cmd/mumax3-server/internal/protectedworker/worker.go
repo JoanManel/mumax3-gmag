@@ -33,6 +33,8 @@ type Config struct {
 	Origin, OriginID, Worker, Credential string
 	Executable, WorkDir, SpoolDir, GUI, Cache string
 	ParentEnv []string
+	Contain bool
+	CgroupRoot string
 	RequestTimeout, HeartbeatInterval time.Duration
 }
 
@@ -42,6 +44,7 @@ type Result struct {
 	Child simprocess.Result
 	LogPath, ReportPath, ReceiptPath string
 	Published bool
+	Released bool
 	Receipt origingrant.Record
 }
 
@@ -131,13 +134,14 @@ func sealed(r origingrant.Record,job string,exit int)bool{
 }
 
 // RunOnce is synchronous and never kills a child on disable or heartbeat loss.
-// A successful publication retains the GPU in Finishing until the separate
-// process-tree/release and terminal accounting contract is implemented.
+// Uncontained diagnostic mode retains Finishing. Contained mode can complete
+// only after kernel tree quiescence and verified publication.
 func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(result Result,err error){
 	result.Child.ExitCode=-1
 	if m==nil{return result,errors.New("manager required")}
 	env,err:=validate(cfg,b)
 	if err!=nil{return result,err}
+	if cfg.Contain{if cfg.GUI!=""{return result,errors.New("contained worker disables simulator GUI")};if err=simprocess.CheckContainment(cfg.CgroupRoot);err!=nil{return result,err}}else if cfg.CgroupRoot!=""{return result,errors.New("cgroup parent requires contained mode")}
 	var matches bool
 	for _,s:=range m.Snapshot(){if s.Identity.UUID==b.UUID&&s.Identity.Slot==b.Slot{matches=true;break}}
 	if !matches{return result,gpucontrol.ErrIdentity}
@@ -209,7 +213,11 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 			}
 		}
 	}()
-	result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
+	if cfg.Contain{
+		result.Child,err=simprocess.RunContained(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
+	}else{
+		result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
+	}
 	close(stop)
 	hbErr:=<-joined
 	closeErr:=closeProxy()
@@ -246,6 +254,10 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	if err=writeJSON(prefix+".receipt.json",done);err!=nil{return result,err}
 	result.ReceiptPath=prefix+".receipt.json"
 	result.Published=true
+	if cfg.Contain{
+		if err=m.Complete(token);err!=nil{return result,err}
+		result.Released=true
+	}
 	return result,nil
 }
 
