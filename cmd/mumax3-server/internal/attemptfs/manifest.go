@@ -45,7 +45,7 @@ func manifestRoot(root *os.Root,job string,published bool)(origingrant.Manifest,
 	e:=fs.WalkDir(root.FS(),".",func(name string,d fs.DirEntry,err error)error{
 		if err!=nil{return err}
 		if name=="."{return nil}
-		if published&&(name=="exitstatus"||name==receiptName){if d.IsDir(){return ErrScope};return nil}
+		if published&&(name=="exitstatus"||name=="duration"||name=="start"||name=="stdout.txt"||name==receiptName){if d.IsDir(){return ErrScope};return nil}
 		if _,_,err=Scope(job,"read",out+name);err!=nil{return err}
 		key:=strings.ToLower(name)
 		if seen[key]{return ErrConflict}
