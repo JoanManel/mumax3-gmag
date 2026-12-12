@@ -12,12 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -26,11 +24,13 @@ import (
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpubinding"
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
+	"github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
 	"github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
 )
 
 type Config struct {
 	Origin, OriginID, Worker, Credential string
+	CAPEM []byte
 	Executable, WorkDir, SpoolDir, GUI, Cache string
 	ParentEnv []string
 	Contain bool
@@ -50,6 +50,7 @@ type Result struct {
 
 type peerDescriptor struct {
 	Protocol, Address, OriginID, Worker string
+	Scheme, TrustSHA256 string
 }
 type report struct {
 	Version int
@@ -67,14 +68,12 @@ func validHex(s string,n int)bool{
 }
 
 func CheckConfig(cfg Config)error{
-	host,port,e:=net.SplitHostPort(cfg.Origin)
-	n,pe:=strconv.Atoi(port)
-	if e!=nil||pe!=nil||n<=0||n>65535||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||
-		!validHex(cfg.OriginID,16)||!validHex(cfg.Credential,32)||cfg.Worker==""||
+	if _,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM);e!=nil{return e}else{tr.CloseIdleConnections()}
+	if !validHex(cfg.OriginID,16)||!validHex(cfg.Credential,32)||cfg.Worker==""||
 		strings.TrimSpace(cfg.Worker)!=cfg.Worker||strings.IndexFunc(cfg.Worker,unicode.IsControl)>=0||
 		cfg.RequestTimeout<=0||cfg.HeartbeatInterval<=0||!filepath.IsAbs(cfg.Executable)||
 		!filepath.IsAbs(cfg.WorkDir)||!filepath.IsAbs(cfg.SpoolDir){
-		return errors.New("invalid loopback worker configuration")
+		return errors.New("invalid protected worker configuration")
 	}
 	for _,dir:=range []string{cfg.WorkDir,cfg.SpoolDir}{
 		info,e:=os.Stat(dir);if e!=nil{return e}
@@ -91,6 +90,7 @@ func validate(cfg Config,b gpubinding.Binding)([]string,error){
 type client struct {
 	cfg Config
 	http *http.Client
+	scheme string
 }
 
 func(c client) call(route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
@@ -104,7 +104,7 @@ func(c client) call(route string,req origingrant.Request,exit *int,evidence ...o
 		body,e=json.Marshal(origingrant.ClaimRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU})
 		if e!=nil{return origingrant.Record{},e}
 	}
-	u:=url.URL{Scheme:"http",Host:c.cfg.Origin,Path:"/gmag/v1/"+route}
+	u:=url.URL{Scheme:c.scheme,Host:c.cfg.Origin,Path:"/gmag/v1/"+route}
 	r,e:=http.NewRequestWithContext(context.Background(),http.MethodPost,u.String(),bytes.NewReader(body))
 	if e!=nil{return origingrant.Record{},e}
 	r.Header.Set("Authorization","Bearer "+c.cfg.Credential)
@@ -150,12 +150,13 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	var matches bool
 	for _,s:=range m.Snapshot(){if s.Identity.UUID==b.UUID&&s.Identity.Slot==b.Slot{matches=true;break}}
 	if !matches{return result,gpucontrol.ErrIdentity}
-	peer:=peerDescriptor{"protected-v1",cfg.Origin,cfg.OriginID,cfg.Worker}
+	scheme,tr,err:=peertransport.New(cfg.Origin,cfg.CAPEM)
+	if err!=nil{return result,err}
+	defer tr.CloseIdleConnections()
+	peer:=peerDescriptor{Protocol:"protected-v1",Address:cfg.Origin,OriginID:cfg.OriginID,Worker:cfg.Worker,Scheme:scheme,TrustSHA256:peertransport.Digest(cfg.CAPEM)}
 	peerJSON,err:=json.Marshal(peer)
 	if err!=nil{return result,err}
-	tr:=&http.Transport{DisableKeepAlives:true,Proxy:nil}
-	defer tr.CloseIdleConnections()
-	c:=client{cfg:cfg,http:&http.Client{Transport:tr,Timeout:cfg.RequestTimeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}}
+	c:=client{cfg:cfg,scheme:scheme,http:peertransport.Client(tr,cfg.RequestTimeout)}
 	token,err:=m.BeginClaim(b.UUID,string(peerJSON))
 	if err!=nil{return result,err}
 	result.Token=token
@@ -186,7 +187,7 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	defer func(){if f!=nil{err=errors.Join(err,f.Sync(),f.Close())}}()
 	proxy,err:=attemptfs.Start(context.Background(),attemptfs.Config{
 		Origin:cfg.Origin,OriginID:cfg.OriginID,OperationID:token.OperationID,GPU:b.UUID,
-		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.RequestTimeout,
+		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.RequestTimeout,CAPEM:cfg.CAPEM,
 	})
 	if err!=nil{return result,err}
 	proxyClosed:=false
@@ -282,7 +283,7 @@ func writeJSON(name string,v any)error{
 
 func(c client) uploadLog(req origingrant.Request,name string,size int64)error{
  f,e:=os.Open(name);if e!=nil{return e};defer f.Close()
- u:=url.URL{Scheme:"http",Host:c.cfg.Origin,Path:"/gmag/v1/worker-log"}
+ u:=url.URL{Scheme:c.scheme,Host:c.cfg.Origin,Path:"/gmag/v1/worker-log"}
  var body io.Reader=f
  if size==0{body=http.NoBody}
  r,e:=http.NewRequestWithContext(context.Background(),http.MethodPost,u.String(),body)
@@ -305,10 +306,10 @@ func(c client) uploadLog(req origingrant.Request,name string,size int64)error{
 // until the local configuration is validated.
 func Ready(cfg Config,b gpubinding.Binding)error{
  if _,e:=validate(cfg,b);e!=nil{return e}
- tr:=&http.Transport{DisableKeepAlives:true,Proxy:nil}
+ scheme,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM);if e!=nil{return e}
  defer tr.CloseIdleConnections()
- client:=&http.Client{Transport:tr,Timeout:cfg.RequestTimeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
- u:=url.URL{Scheme:"http",Host:cfg.Origin,Path:"/gmag/v1/status"}
+ client:=peertransport.Client(tr,cfg.RequestTimeout)
+ u:=url.URL{Scheme:scheme,Host:cfg.Origin,Path:"/gmag/v1/status"}
  req,e:=http.NewRequest(http.MethodPost,u.String(),nil);if e!=nil{return e}
  req.Header.Set("Authorization","Bearer "+cfg.Credential)
  resp,e:=client.Do(req);if e!=nil{return e}
