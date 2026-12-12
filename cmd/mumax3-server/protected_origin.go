@@ -147,6 +147,7 @@ func openProtected(root,dbPath,credentialPath string,initialize bool)(*protected
 func(p *protectedOrigin) reload()error{
 	reserved,e:=p.ledger.Reservations();if e!=nil{return e}
 	entries,e:=os.ReadDir(".");if e!=nil{return e}
+	shares,e:=p.ledger.Shares(time.Now(),*flag_halflife);if e!=nil{return e}
 	next:=map[string]*User{}
 	for _,entry:=range entries{
 		if entry.Type()&os.ModeSymlink!=0{return errors.New("symlink in protected root")}
@@ -154,7 +155,7 @@ func(p *protectedOrigin) reload()error{
 		name:=entry.Name()
 		if strings.HasPrefix(name,".")||strings.HasSuffix(strings.ToLower(name),".out"){continue}
 		u:=NewUser()
-		if old:=Users[name];old!=nil{u.FairShare=old.FairShare}
+		u.FairShare=shares[name]
 		e=filepath.WalkDir(name,func(native string,d os.DirEntry,err error)error{
 			if err!=nil{return err}
 			if d.Type()&os.ModeSymlink!=0{return errors.New("symlink in protected job tree")}
@@ -206,13 +207,13 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish",attemptfs.Route:
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
 	worker,admin,ok:=p.authenticate(r)
 	if !ok{http.Error(w,"unauthorized",401);return}
-	if r.URL.Path==attemptfs.Route{
+	if r.URL.Path==attemptfs.Route||r.URL.Path=="/gmag/v1/worker-log"{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveFile(w,r,worker);return
 	}
@@ -253,7 +254,6 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	rec,e=p.ledger.Decide(req,candidate)
 	if e!=nil{p.replyError(w,e);return}
 	if rec.State==origingrant.Active&&user!=""{
-		Users[user].FairShare+=1
 		Users[user].giveJob(worker)
 	}
 	sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})
@@ -270,7 +270,6 @@ func runProtected(root string)error{
 	p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
 	defer p.ledger.Close()
 	if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
-	go RunShareDecay()
 	s:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
 	fmt.Println("protected origin listening",thisAddr)
 	return s.ListenAndServe()
@@ -289,6 +288,13 @@ func(p *protectedOrigin) serveFile(w http.ResponseWriter,r *http.Request,worker 
 	rec,found,e=p.ledger.Lookup(req)
 	if e!=nil{p.replyError(w,e);return}
 	if !found||rec.State!=origingrant.Active{http.Error(w,"active grant required",409);return}
+	if r.URL.Path=="/gmag/v1/worker-log"{
+		if r.URL.RawQuery!=""{http.Error(w,"invalid log request",400);return}
+		dirty,err:=p.files.WriteWorkerLog(req.OperationID,r.Body,r.ContentLength)
+		if err==nil{return}
+		if dirty{_,markErr:=p.ledger.MarkUncertain(req,rec.Job,"worker log upload failed");if markErr!=nil{p.replyError(w,markErr);return}}
+		http.Error(w,"worker log upload incomplete",503);return
+	}
 	q,e:=url.ParseQuery(r.URL.RawQuery)
 	if e!=nil{http.Error(w,"invalid file request",400);return}
 	for k,values:=range q{
@@ -317,7 +323,7 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 	var in terminalRequest
 	if e:=decodeOne(http.MaxBytesReader(w,r.Body,8192),&in);e!=nil{http.Error(w,"invalid request",400);return}
 	seal:=r.URL.Path=="/gmag/v1/seal"
-	if seal&&(in.ExitStatus==nil||(*in.ExitStatus!=0&&*in.ExitStatus!=1))||!seal&&in.ExitStatus!=nil{
+	if seal&&(in.ExitStatus==nil||in.Evidence==nil||!in.Evidence.Valid(*in.ExitStatus))||!seal&&(in.ExitStatus!=nil||in.Evidence!=nil){
 		http.Error(w,"invalid exit report",400);return
 	}
 	req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
@@ -337,7 +343,7 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 		sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec});return
 	}
 	if seal&&rec.State==origingrant.Sealed{
-		if rec.ExitStatus!=*in.ExitStatus{http.Error(w,"conflicting seal",409);return}
+		if rec.ExitStatus!=*in.ExitStatus||rec.Terminal!=*in.Evidence{http.Error(w,"conflicting seal",409);return}
 		sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec});return
 	}
 	if rec.State!=origingrant.Active{http.Error(w,"active grant required",409);return}
@@ -345,12 +351,13 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 		rec,e=p.ledger.Heartbeat(req)
 	}else{
 		manifest,err:=p.files.Manifest(rec.Job,req.OperationID)
+		if err==nil{err=p.files.VerifyWorkerLog(req.OperationID,*in.Evidence)}
 		if err!=nil{
 			_,markErr:=p.ledger.MarkUncertain(req,rec.Job,"staged manifest verification failed")
 			if markErr!=nil{p.replyError(w,markErr);return}
 			http.Error(w,"staged output uncertain",503);return
 		}
-		rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest)
+		rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest,*in.Evidence)
 	}
 	if e!=nil{p.replyError(w,e);return}
 	sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})
