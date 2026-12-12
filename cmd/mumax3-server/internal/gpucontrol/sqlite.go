@@ -22,6 +22,9 @@ var schemaV2SQL string
 //go:embed schema_v3.sql
 var schemaV3SQL string
 
+//go:embed schema_v4.sql
+var schemaV4SQL string
+
 func schemaVersion(managed []string) int {
 	if len(managed) > 0 {
 		return 3
@@ -36,6 +39,7 @@ type sqliteStore struct {
 	connection *localdb.DB
 	version    int
 	storeID    string
+	enrollment *effectiveEnrollment
 }
 
 type storeState struct {
@@ -70,11 +74,22 @@ func (s *sqliteStore) initialize(core *Manager) error {
 	if _, err = tx.Exec(schemaSQL); err != nil {
 		return err
 	}
-	if s.version == 3 {
+	if s.version >= 3 {
 		if _, err = tx.Exec(schemaV2SQL); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(schemaV3SQL); err != nil {
+			return err
+		}
+	}
+	if s.version == 4 {
+		if s.enrollment == nil {
+			return ErrState
+		}
+		if _, err = tx.Exec(schemaV4SQL); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO effective_enrollment VALUES (1,?)", s.enrollment.canonical); err != nil {
 			return err
 		}
 	}
@@ -83,7 +98,7 @@ func (s *sqliteStore) initialize(core *Manager) error {
 		return err
 	}
 	for _, d := range core.Snapshot() {
-		if s.version == 3 {
+		if s.version >= 3 {
 			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled,managed,external_allowed) VALUES (?,?,0,?,0)", d.Identity.UUID, d.Identity.Slot, d.managed)
 		} else {
 			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled) VALUES (?,?,0)", d.Identity.UUID, d.Identity.Slot)
@@ -133,7 +148,7 @@ func (s *sqliteStore) read() (storeState, error) {
 		return state, errors.New("invalid metadata count")
 	}
 	controlColumn := "0"
-	if s.version == 3 {
+	if s.version >= 3 {
 		controlColumn = "control_revision"
 	}
 	if err := s.db.QueryRow("SELECT schema_version,store_id,revision,sequence,controller_dirty,recovery_required,"+controlColumn+" FROM metadata WHERE singleton=1").Scan(&version, &storeID, &state.revision, &state.sequence, &dirty, &recovery, &state.controlRevision); err != nil {
@@ -142,7 +157,7 @@ func (s *sqliteStore) read() (storeState, error) {
 	if version != s.version || !validID(storeID) || state.revision < 0 || state.controlRevision < 0 || state.controlRevision > state.revision || state.sequence > math.MaxInt64 || (dirty != 0 && dirty != 1) || (recovery != 0 && recovery != 1) {
 		return state, errors.New("invalid SQLite metadata")
 	}
-	if s.version == 3 {
+	if s.version >= 3 {
 		var bad int
 		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM external_receipts WHERE recipient_id<>? OR after_revision>?)", storeID, state.controlRevision).Scan(&bad); err != nil {
 			return state, err
@@ -152,10 +167,15 @@ func (s *sqliteStore) read() (storeState, error) {
 		}
 	}
 	s.storeID = storeID
+	if s.version == 4 {
+		if err := s.checkEnrollment(s.db); err != nil {
+			return state, err
+		}
+	}
 	state.dirty = dirty == 1
 	state.recovery = recovery == 1
 	permissions := "0,0"
-	if s.version == 3 {
+	if s.version >= 3 {
 		permissions = "g.managed,g.external_allowed"
 	}
 	rows, err := s.db.Query("SELECT g.uuid,g.slot,g.enabled," + permissions + ",o.operation_id,o.sequence,o.phase,o.peer,o.job_id,o.uncertain,o.diagnostic FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid")
@@ -196,7 +216,18 @@ func (s *sqliteStore) read() (storeState, error) {
 		}
 		state.devices = append(state.devices, d)
 	}
-	return state, rows.Err()
+	if err := rows.Err(); err != nil {
+		return state, err
+	}
+	if err := rows.Close(); err != nil {
+		return state, err
+	}
+	if s.version == 4 {
+		if err := s.validateWireLedger(state); err != nil {
+			return state, err
+		}
+	}
+	return state, nil
 }
 
 // Commit one complete local snapshot. All writes, including the controller
@@ -211,8 +242,13 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 		return err
 	}
 	defer tx.Rollback()
+	if s.version == 4 {
+		if err := s.checkEnrollment(tx); err != nil {
+			return err
+		}
+	}
 	var result sql.Result
-	if s.version == 3 {
+	if s.version >= 3 {
 		result, err = tx.Exec("UPDATE metadata SET revision=revision+1,sequence=?,controller_dirty=?,recovery_required=?,control_revision=? WHERE singleton=1 AND revision=? AND schema_version=? AND store_id=? AND control_revision=?", core.sequence, dirty, recovery, nextControl, revision, s.version, s.storeID, controlRevision)
 	} else {
 		if controlRevision != 0 || nextControl != 0 || receipt != nil {
@@ -234,7 +270,7 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 		return err
 	}
 	for _, d := range core.Snapshot() {
-		if s.version == 3 {
+		if s.version >= 3 {
 			// The configured managed mapping is fixed for this authority.
 			result, err = tx.Exec("UPDATE gpus SET enabled=?,external_allowed=? WHERE uuid=? AND slot=? AND managed=?", d.Enabled, d.externalAllowed, d.Identity.UUID, d.Identity.Slot, d.managed)
 		} else {
@@ -265,7 +301,18 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 		}
 	}
 	if receipt != nil {
-		if _, err = tx.Exec("INSERT INTO external_receipts(operation_id,recipient_id,digest,before_revision,after_revision) VALUES (?,?,?,?,?)", receipt.OperationID, receipt.RecipientID, receipt.Digest, receipt.Before, receipt.After); err != nil {
+		if s.version == 4 {
+			if err = s.validateWireReceipt(*receipt); err != nil {
+				return err
+			}
+			_, err = tx.Exec("INSERT INTO external_receipts(operation_id,recipient_id,digest,before_revision,after_revision,body) VALUES (?,?,?,?,?,?)", receipt.OperationID, receipt.RecipientID, receipt.Digest, receipt.Before, receipt.After, receipt.Wire)
+		} else {
+			if receipt.Wire != "" {
+				return ErrState
+			}
+			_, err = tx.Exec("INSERT INTO external_receipts(operation_id,recipient_id,digest,before_revision,after_revision) VALUES (?,?,?,?,?)", receipt.OperationID, receipt.RecipientID, receipt.Digest, receipt.Before, receipt.After)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -274,7 +321,12 @@ func (s *sqliteStore) save(core *Manager, revision int64, dirty, recovery bool, 
 
 func (s *sqliteStore) receipt(operationID string) (externalReceipt, bool, error) {
 	var r externalReceipt
-	err := s.db.QueryRow("SELECT operation_id,recipient_id,digest,before_revision,after_revision FROM external_receipts WHERE operation_id=?", operationID).Scan(&r.OperationID, &r.RecipientID, &r.Digest, &r.Before, &r.After)
+	var err error
+	if s.version == 4 {
+		err = s.db.QueryRow("SELECT operation_id,recipient_id,digest,before_revision,after_revision,body FROM external_receipts WHERE operation_id=?", operationID).Scan(&r.OperationID, &r.RecipientID, &r.Digest, &r.Before, &r.After, &r.Wire)
+	} else {
+		err = s.db.QueryRow("SELECT operation_id,recipient_id,digest,before_revision,after_revision FROM external_receipts WHERE operation_id=?", operationID).Scan(&r.OperationID, &r.RecipientID, &r.Digest, &r.Before, &r.After)
+	}
 	if err == sql.ErrNoRows {
 		return externalReceipt{}, false, nil
 	}
@@ -283,6 +335,11 @@ func (s *sqliteStore) receipt(operationID string) (externalReceipt, bool, error)
 	}
 	if r.OperationID != operationID || !validID(r.RecipientID) || !validDigest(r.Digest) || r.Before < 0 || r.After <= r.Before || r.After-r.Before != 1 {
 		return externalReceipt{}, false, ErrState
+	}
+	if s.version == 4 {
+		if err := s.validateWireReceipt(r); err != nil {
+			return externalReceipt{}, false, err
+		}
 	}
 	return r, true, nil
 }

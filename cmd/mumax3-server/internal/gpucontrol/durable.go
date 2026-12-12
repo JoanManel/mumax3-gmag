@@ -44,14 +44,30 @@ func Initialize(path string, inventory []Identity) (*DurableManager, error) {
 // initializeWithMode is private: no runtime configuration or external API may
 // select managed devices until the receipt and recovery protocol is ready.
 func initializeWithMode(path string, inventory []Identity, managed []string) (*DurableManager, error) {
+	return initializeMode(path, inventory, managed, nil)
+}
+
+func initializeEnrolled(path string, inventory []Identity, spec enrollmentSpec) (*DurableManager, error) {
+	e, err := validateEnrollment(spec, inventory)
+	if err != nil {
+		return nil, err
+	}
+	return initializeMode(path, inventory, e.devices, e)
+}
+func initializeMode(path string, inventory []Identity, managed []string, e *effectiveEnrollment) (*DurableManager, error) {
 	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
 	}
-	store, err := acquireStore(path, true, schemaVersion(managed))
+	version := schemaVersion(managed)
+	if e != nil {
+		version = 4
+	}
+	store, err := acquireStore(path, true, version)
 	if err != nil {
 		return nil, persistenceError(err)
 	}
+	store.enrollment = e
 	if err = store.initialize(core); err != nil {
 		_ = store.close()
 		return nil, persistenceError(err)
@@ -69,11 +85,25 @@ func Open(path string, inventory []Identity) (*DurableManager, error) {
 // openWithMode requires the same managed subset as durable initialization.
 // Public Open intentionally accepts only legacy, unmanaged schema v1.
 func openWithMode(path string, inventory []Identity, managed []string) (*DurableManager, error) {
+	return openMode(path, inventory, managed, nil)
+}
+func openEnrolled(path string, inventory []Identity, spec enrollmentSpec) (*DurableManager, error) {
+	e, err := validateEnrollment(spec, inventory)
+	if err != nil {
+		return nil, err
+	}
+	return openMode(path, inventory, e.devices, e)
+}
+func openMode(path string, inventory []Identity, managed []string, e *effectiveEnrollment) (*DurableManager, error) {
 	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
 	}
-	store, err := acquireStore(path, false, schemaVersion(managed))
+	version := schemaVersion(managed)
+	if e != nil {
+		version = 4
+	}
+	store, err := acquireStore(path, false, version)
 	if err != nil {
 		return nil, persistenceError(err)
 	}
@@ -83,6 +113,7 @@ func openWithMode(path string, inventory []Identity, managed []string) (*Durable
 			_ = store.close()
 		}
 	}()
+	store.enrollment = e
 	s, err := store.read()
 	if err != nil {
 		return nil, persistenceError(err)
@@ -120,21 +151,24 @@ func (m *DurableManager) commit(candidate *Manager) error {
 
 func (m *DurableManager) commitWithReceipt(candidate *Manager, receipt *externalReceipt) error {
 	nextControl := m.controlRevision
-	if m.store.version == 3 && (receipt != nil || permissionChanged(m.core, candidate)) {
+	if m.store.version >= 3 && (receipt != nil || permissionChanged(m.core, candidate)) {
 		if nextControl == math.MaxInt64 {
-			return ErrPersistence
+			m.fault = ErrPersistence
+			return m.fault
 		}
 		nextControl++
 	}
-	if receipt != nil && (m.store.version != 3 || receipt.Before != m.controlRevision || receipt.After != nextControl) {
+	if receipt != nil && (m.store.version < 3 || receipt.Before != m.controlRevision || receipt.After != nextControl) {
 		return ErrState
 	}
-	if err := m.store.save(candidate, m.revision, true, m.recovery, m.controlRevision, nextControl, receipt); err != nil {
+	recovery := m.recovery || (m.store.version == 4 && nextControl == math.MaxInt64)
+	if err := m.store.save(candidate, m.revision, true, recovery, m.controlRevision, nextControl, receipt); err != nil {
 		m.fault = persistenceError(err)
 		return m.fault
 	}
 	m.revision++
 	m.controlRevision = nextControl
+	m.recovery = recovery
 	m.core = candidate
 	return nil
 }

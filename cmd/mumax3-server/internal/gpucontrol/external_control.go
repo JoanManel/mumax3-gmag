@@ -31,6 +31,7 @@ type externalReceipt struct {
 	Digest      string
 	Before      int64
 	After       int64
+	Wire        string
 }
 
 func validDigest(s string) bool {
