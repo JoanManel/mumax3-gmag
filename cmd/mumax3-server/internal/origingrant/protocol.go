@@ -8,6 +8,7 @@ type ClaimRequest struct {
 type TerminalRequest struct {
  OriginID, OperationID, GPU string
  ExitStatus *int
+ Evidence *TerminalEvidence
 }
 type Reply struct {
  OriginID string
