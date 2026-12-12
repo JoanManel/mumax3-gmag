@@ -1,6 +1,7 @@
 package gpucontrol
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 )
@@ -12,9 +13,10 @@ type DurableStatus struct {
 	Status
 	Healthy          bool
 	RecoveryRequired bool
+	AdmissionPaused bool
 }
 
-func (s DurableStatus) Eligible() bool { return s.Healthy && s.Status.Eligible() }
+func (s DurableStatus) Eligible() bool { return s.Healthy && !s.AdmissionPaused && s.Status.Eligible() }
 func (s DurableStatus) Drained() bool  { return s.Healthy && s.Status.Drained() }
 
 // DurableManager serializes local transactions, including SQLite commits.
@@ -28,6 +30,7 @@ type DurableManager struct {
 	recovery bool
 	fault    error
 	closed   bool
+	paused   bool
 }
 
 func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersistence, err) }
@@ -111,6 +114,10 @@ func (m *DurableManager) commit(candidate *Manager) error {
 func (m *DurableManager) apply(change func(*Manager) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.applyLocked(change)
+}
+
+func(m *DurableManager) applyLocked(change func(*Manager)error)error{
 	if m.closed || m.fault != nil {
 		return ErrPersistence
 	}
@@ -131,10 +138,14 @@ func (m *DurableManager) apply(change func(*Manager) error) error {
 func (m *DurableManager) Snapshot() []DurableStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.snapshotLocked()
+}
+
+func(m *DurableManager) snapshotLocked()[]DurableStatus{
 	states := m.core.Snapshot()
 	result := make([]DurableStatus, 0, len(states))
 	for _, s := range states {
-		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery})
+		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery,AdmissionPaused:m.paused})
 	}
 	return result
 }
@@ -147,7 +158,10 @@ func (m *DurableManager) DrainAll() error {
 }
 func (m *DurableManager) BeginClaim(uuid, peer string) (Token, error) {
 	var token Token
-	err := m.apply(func(c *Manager) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.paused{return Token{},ErrBlocked}
+	err := m.applyLocked(func(c *Manager) error {
 		var err error
 		token, err = c.BeginClaim(uuid, peer)
 		return err
@@ -189,4 +203,37 @@ func (m *DurableManager) Close() error {
 		return persistenceError(err)
 	}
 	return m.fault
+}
+
+var ErrStaleRevision=errors.New("stale control revision")
+
+type View struct{
+ Revision int64
+ AdmissionPaused bool
+ Healthy bool
+ RecoveryRequired bool
+ Devices []DurableStatus
+}
+
+func(m *DurableManager) View()View{
+ m.mu.Lock();defer m.mu.Unlock()
+ return View{Revision:m.revision,AdmissionPaused:m.paused,Healthy:!m.closed&&m.fault==nil&&!m.recovery,RecoveryRequired:m.recovery,Devices:m.snapshotLocked()}
+}
+
+// PauseAdmission is a volatile shutdown fence. It does not change desired
+// permission, interrupt active work, or assert physical GPU availability.
+func(m *DurableManager) PauseAdmission(){
+ m.mu.Lock();defer m.mu.Unlock()
+ m.paused=true
+}
+
+func(m *DurableManager) SetEnabledAt(revision int64,uuid string,enabled bool)error{
+ m.mu.Lock();defer m.mu.Unlock()
+ if revision!=m.revision{return ErrStaleRevision}
+ return m.applyLocked(func(c *Manager)error{return c.SetEnabled(uuid,enabled)})
+}
+func(m *DurableManager) DrainAllAt(revision int64)error{
+ m.mu.Lock();defer m.mu.Unlock()
+ if revision!=m.revision{return ErrStaleRevision}
+ return m.applyLocked(func(c *Manager)error{c.DrainAll();return nil})
 }
