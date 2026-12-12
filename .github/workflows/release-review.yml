@@ -1,0 +1,36 @@
+name: Release dependency evidence
+'on':
+  push:
+    branches: [gmag/ci-release-review]
+permissions:
+  contents: read
+jobs:
+  review:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Inventory actual modules and SQLite engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          python -m py_compile gmag/tools/license_inventory.py
+          python gmag/tools/license_inventory.py --output "$RUNNER_TEMP/notice-inventory"
+          go run -mod=readonly ./gmag/tools/sqlite-version
+          git diff --exit-code -- go.mod go.sum

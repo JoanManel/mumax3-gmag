@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GMAG MuMax GPU control</title>
+<style>body{font:16px system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem;color:#222}table{border-collapse:collapse;width:100%;margin-top:1rem}th,td{text-align:left;padding:.6rem;border-bottom:1px solid #ccc;overflow-wrap:anywhere}button,input{font:inherit;padding:.45rem;margin:.2rem}#message{min-height:1.6em}small{color:#555}button:disabled{opacity:.5}</style></head>
+<body><h1>MuMax GPU control</h1><p>Local admission control. Drained means no outstanding owned operation, not physical GPU availability.</p>
+<label>Administrator token <input id="token" type="password" autocomplete="off"></label><button id="connect">Connect</button><button id="disconnect">Disconnect</button>
+<p id="message" role="status"></p><button id="drain" disabled>Disable all GPUs</button>
+<table><thead><tr><th>GPU / slot</th><th>Permission</th><th>Activity / certainty</th><th>Owned job / diagnostic</th><th>Control</th></tr></thead><tbody id="rows"></tbody></table>
+<p><small>No force stop or recovery command is available. If an operation is uncertain, investigate the retained evidence.</small></p><script src="/control.js"></script></body></html>

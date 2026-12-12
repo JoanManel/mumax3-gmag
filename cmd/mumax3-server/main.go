@@ -13,11 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
 	"github.com/mumax/3/httpfs"
 	"github.com/mumax/3/util"
 )
 
 var (
+	flag_listenOnly = flag.Bool("listen-only", false, "Listen only on the explicit -l address; do not bind additional interfaces")
 	flag_addr     = flag.String("l", ":35360", "Listen and serve at this network address")
 	flag_scan     = flag.String("scan", "192.168.0.1-128", "Scan these IP address for other servers")
 	flag_ports    = flag.String("ports", "35360-35361", "Scan these ports for other servers")
@@ -51,15 +53,38 @@ func WUnlock() { global_lock.Unlock() }
 const GUI_PORT = 35367 // base port number for GUI (to be incremented by GPU number)
 
 func main() {
+	if len(os.Args)==2&&os.Args[1]==simprocess.LauncherArg{os.Exit(simprocess.LauncherMain())}
 	flag.Parse()
+	Fatal(checkWorkerFlags())
+	if *workerConfigPath!="" {Fatal(runControlledWorker());return}
+
+	rootAuthority, root, rootErr := acquireJobRoot()
+	Fatal(rootErr)
+	defer rootAuthority.Close()
+	if *protectedDB == "" {
+		if *protectedInit || *protectedCredentials != "" || *protectedCert != "" || *protectedKey != "" { log.Fatal("protected origin database required") }
+		Fatal(rejectProtectedRoot(root))
+	}
 
 	IPs = parseIPs()
 	MinPort, MaxPort = parsePorts()
 
-	thisAddr = canonicalAddr(*flag_addr, IPs)
+	if *flag_listenOnly {
+		host, port, err := net.SplitHostPort(*flag_addr)
+		if err != nil || net.ParseIP(host) == nil || net.ParseIP(host).IsUnspecified() || port == "" || port == "0" {
+			log.Fatal("-listen-only requires an explicit non-wildcard IP and nonzero port")
+		}
+		thisAddr = *flag_addr
+	} else {
+		thisAddr = canonicalAddr(*flag_addr, IPs)
+	}
 	var err error
 	thisHost, _, err = net.SplitHostPort(thisAddr)
 	util.FatalErr(err)
+	if *protectedDB != "" {
+		Fatal(runProtected(root))
+		return
+	}
 	DetectMumax()
 	DetectGPUs()
 	LoadJobs()
@@ -71,6 +96,11 @@ func main() {
 	// Listen and serve on all interfaces
 	go func() {
 		log.Println("serving at", thisAddr)
+
+		if *flag_listenOnly {
+			Fatal(http.ListenAndServe(thisAddr, nil))
+			return
+		}
 
 		// Resolve the IPs for thisHost
 		thisIP, err := net.LookupHost(thisHost)

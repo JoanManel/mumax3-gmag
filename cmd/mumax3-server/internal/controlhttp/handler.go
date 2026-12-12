@@ -1,0 +1,113 @@
+// Package controlhttp provides a loopback-only administrative interface.
+package controlhttp
+
+import (
+ "crypto/rand"
+ "crypto/subtle"
+ _ "embed"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "io"
+ "net"
+ "net/http"
+ "strconv"
+ "strings"
+ "sync"
+
+ "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+)
+
+//go:embed index.html
+var page string
+//go:embed control.js
+var script string
+
+type Device struct {
+ gpucontrol.DurableStatus
+ Eligible,Drained bool
+}
+type View struct {
+ Session string
+ Revision string
+ Stopping bool
+ GPUs []Device
+}
+type Command struct {
+ Session,Revision,UUID string
+ Enabled *bool
+}
+type Handler struct {
+ mu sync.Mutex
+ manager *gpucontrol.DurableManager
+ address,token,session string
+ stopping bool
+}
+func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
+ host,port,e:=net.SplitHostPort(address)
+ p,pe:=strconv.Atoi(port)
+ secret,se:=hex.DecodeString(token)
+ if m==nil||e!=nil||pe!=nil||p<1||p>65535||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||se!=nil||len(secret)!=32||hex.EncodeToString(secret)!=token{return nil,errors.New("invalid loopback control configuration")}
+ var session [16]byte
+ if _,e=rand.Read(session[:]);e!=nil{return nil,e}
+ return &Handler{manager:m,address:address,token:token,session:hex.EncodeToString(session[:])},nil
+}
+
+func(h *Handler) view()View{
+ revision,states:=h.manager.View()
+ v:=View{Session:h.session,Revision:strconv.FormatInt(revision,10),Stopping:h.stopping,GPUs:[]Device{}}
+ for _,s:=range states{v.GPUs=append(v.GPUs,Device{s,s.Eligible()&&!h.stopping,s.Drained()})}
+ return v
+}
+func(h *Handler) Stop()error{
+ h.mu.Lock();defer h.mu.Unlock()
+ h.stopping=true
+ return h.manager.DrainAll()
+}
+
+func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
+ w.Header().Set("Cache-Control","no-store")
+ w.Header().Set("X-Content-Type-Options","nosniff")
+ w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+ w.Header().Set("Referrer-Policy","no-referrer")
+ if r.Host!=h.address||(r.Header.Get("Origin")!=""&&r.Header.Get("Origin")!="http://"+h.address){http.Error(w,"invalid local origin",403);return}
+ if r.URL.RawQuery!=""{http.Error(w,"query not allowed",400);return}
+ switch r.URL.Path{
+ case "/","/control.js":
+  if r.Method!="GET"{http.Error(w,"GET required",405);return}
+  if r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,page)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,script)}
+  return
+ case "/control/v1/status","/control/v1/permission","/control/v1/drain-all":
+ default:http.NotFound(w,r);return
+ }
+ auth:=r.Header.Get("Authorization")
+ if !strings.HasPrefix(auth,"Bearer ")||subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth,"Bearer ")),[]byte(h.token))!=1{http.Error(w,"unauthorized",401);return}
+ h.mu.Lock();defer h.mu.Unlock()
+ if r.URL.Path=="/control/v1/status"{
+  if r.Method!="GET"{http.Error(w,"GET required",405);return}
+ }else{
+  if r.Method!="POST"{http.Error(w,"POST required",405);return}
+  if h.stopping{http.Error(w,"worker stopping",503);return}
+  var c Command
+  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
+  if e:=d.Decode(&c);e!=nil{http.Error(w,"invalid command",400);return}
+  if e:=d.Decode(new(any));e!=io.EOF{http.Error(w,"invalid command",400);return}
+  rev,e:=strconv.ParseInt(c.Revision,10,64)
+  if e!=nil||rev<0||strconv.FormatInt(rev,10)!=c.Revision{http.Error(w,"invalid revision",400);return}
+  if c.Session!=h.session{http.Error(w,"stale session",409);return}
+  if r.URL.Path=="/control/v1/permission"{
+   if c.UUID==""||c.Enabled==nil{http.Error(w,"invalid permission",400);return}
+   e=h.manager.PermissionAt(rev,c.UUID,*c.Enabled)
+  }else{
+   if c.UUID!=""||c.Enabled!=nil{http.Error(w,"invalid drain command",400);return}
+   e=h.manager.DrainAt(rev)
+  }
+  switch {
+  case errors.Is(e,gpucontrol.ErrRevision):http.Error(w,"stale revision",409);return
+  case errors.Is(e,gpucontrol.ErrIdentity):http.Error(w,"unknown GPU",404);return
+  case e!=nil:http.Error(w,"control unavailable",503);return
+  }
+ }
+ w.Header().Set("Content-Type","application/json")
+ _ = json.NewEncoder(w).Encode(h.view())
+}

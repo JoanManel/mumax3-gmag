@@ -1,0 +1,141 @@
+package main
+
+import (
+ "context"
+ "encoding/hex"
+ "errors"
+ "flag"
+ "fmt"
+ "io"
+ "net"
+ "net/http"
+ "os"
+ "os/signal"
+ "path/filepath"
+ "strings"
+ "syscall"
+ "time"
+
+ "github.com/mumax/3/cmd/mumax3-server/internal/controlhttp"
+ "github.com/mumax/3/cmd/mumax3-server/internal/gpubinding"
+ "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+ "github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
+ "github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
+ "github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
+ "github.com/mumax/3/cmd/mumax3-server/internal/workerloop"
+)
+
+var workerConfigPath=flag.String("worker-config","","Private absolute JSON configuration for controlled worker mode")
+var workerInitialize=flag.Bool("worker-init",false,"Explicit maintenance initialization of worker DB; probes configured GPUs then exits")
+
+type configuredOrigin struct {
+ Address, OriginID, Worker, Credential, CAFile string
+}
+type workerSettings struct {
+ Database, NvidiaSMI, Executable, WorkDir, SpoolDir, Cache, CgroupRoot string
+ Listen, AdminToken string
+ UUIDs []string
+ Origins []configuredOrigin
+ ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval string
+}
+
+func loadWorkerSettings(name string)(workerSettings,error){
+ var c workerSettings
+ if !filepath.IsAbs(name){return c,errors.New("absolute worker configuration required")}
+ info,e:=os.Lstat(name)
+ if e!=nil{return c,e}
+ if !info.Mode().IsRegular()||info.Size()>65536{return c,errors.New("invalid worker configuration file")}
+ f,e:=os.Open(name);if e!=nil{return c,e};defer f.Close()
+ if e=decodeOne(io.LimitReader(f,65537),&c);e!=nil{return c,errors.New("invalid worker configuration JSON")}
+ return c,nil
+}
+
+func runControlledWorker()error{
+ settings,e:=loadWorkerSettings(*workerConfigPath);if e!=nil{return e}
+ for _,name:=range []string{settings.Database,settings.NvidiaSMI,settings.Executable,settings.WorkDir,settings.SpoolDir}{
+  if !filepath.IsAbs(name){return errors.New("absolute worker paths required")}
+ }
+ if settings.Cache!=""&&!filepath.IsAbs(settings.Cache){return errors.New("absolute cache path required")}
+ if len(settings.Origins)==0{return errors.New("at least one protected origin required")}
+ host,port,e:=net.SplitHostPort(settings.Listen)
+ if e!=nil||net.ParseIP(host)==nil||!net.ParseIP(host).IsLoopback()||port==""||port=="0"{return errors.New("explicit loopback control address required")}
+ token,e:=hex.DecodeString(settings.AdminToken)
+ if e!=nil||len(token)!=32||hex.EncodeToString(token)!=settings.AdminToken{return errors.New("invalid admin token")}
+ probe,e:=time.ParseDuration(settings.ProbeTimeout);if e!=nil||probe<=0{return errors.New("positive probe timeout required")}
+ request,e:=time.ParseDuration(settings.RequestTimeout);if e!=nil||request<=0{return errors.New("positive request timeout required")}
+ heartbeat,e:=time.ParseDuration(settings.HeartbeatInterval);if e!=nil||heartbeat<=0{return errors.New("positive heartbeat interval required")}
+ poll,e:=time.ParseDuration(settings.PollInterval);if e!=nil||poll<time.Second{return errors.New("poll interval must be at least one second")}
+ if e=simprocess.CheckContainment(settings.CgroupRoot);e!=nil{return e}
+ env:=os.Environ()
+ origins:=[]protectedworker.Config{}
+ seen:=map[string]bool{}
+ for _,o:=range settings.Origins{
+  if seen[o.OriginID]||o.Credential==settings.AdminToken{return errors.New("duplicate origin or shared admin credential")}
+  seen[o.OriginID]=true
+  var ca []byte
+  if o.CAFile!=""{ca,e=peertransport.ReadCA(o.CAFile);if e!=nil{return e}}
+  c:=protectedworker.Config{CAPEM:ca,Origin:o.Address,OriginID:o.OriginID,Worker:o.Worker,Credential:o.Credential,
+   Executable:settings.Executable,WorkDir:settings.WorkDir,SpoolDir:settings.SpoolDir,Cache:settings.Cache,
+   ParentEnv:env,Contain:true,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,HeartbeatInterval:heartbeat}
+  if e=protectedworker.CheckConfig(c);e!=nil{return e}
+  origins=append(origins,c)
+ }
+ // Explicit initialization is the only mode that probes CUDA. Ordinary
+ // startup checks inventory without starting the simulator.
+ var bindings []gpubinding.Binding
+ if *workerInitialize{
+  if _,e=os.Lstat(settings.Database);e==nil||!os.IsNotExist(e){return errors.New("initialization requires absent database")}
+  bindings,e=gpubinding.Discover(context.Background(),settings.NvidiaSMI,settings.Executable,settings.UUIDs,env,probe)
+ }else{
+  bindings,e=gpubinding.Inventory(context.Background(),settings.NvidiaSMI,settings.UUIDs,env,probe)
+ }
+ if e!=nil{return e}
+ inventory:=[]gpucontrol.Identity{}
+ for _,b:=range bindings{inventory=append(inventory,gpucontrol.Identity{UUID:b.UUID,Slot:b.Slot})}
+ if *workerInitialize{
+  m,e:=gpucontrol.Initialize(settings.Database,inventory);if e!=nil{return e}
+  if e=m.Close();e!=nil{return e}
+  fmt.Println("Worker initialized; all GPU admissions disabled")
+  return nil
+ }
+ m,e:=gpucontrol.Open(settings.Database,inventory);if e!=nil{return e}
+ defer m.Close()
+ loop,e:=workerloop.New(m,bindings,origins,poll);if e!=nil{return e}
+ control,e:=controlhttp.New(m,settings.Listen,settings.AdminToken);if e!=nil{return e}
+ listener,e:=net.Listen("tcp",settings.Listen);if e!=nil{return e}
+ defer listener.Close()
+ server:=&http.Server{Handler:control,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
+ signals,stopSignals:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
+ defer stopSignals()
+ ctx,cancel:=context.WithCancel(context.Background())
+ defer cancel()
+ joined:=make(chan struct{})
+ go func(){defer close(joined);loop.Serve(ctx)}()
+ serveErr:=make(chan error,1)
+ go func(){serveErr<-server.Serve(listener)}()
+ fmt.Println("Controlled worker listening",settings.Listen)
+ var failure error
+ select{case <-signals.Done():case failure=<-serveErr:}
+ // Keep the signal handler registered while waiting; no explicit child kill.
+ // OS service managers can still force termination; deployment must avoid it.
+ drainErr:=control.Stop()
+ cancel()
+ <-joined
+ shutdown,stop:=context.WithTimeout(context.Background(),10*time.Second)
+ defer stop()
+ if errors.Is(failure,http.ErrServerClosed){failure=nil}
+ return errors.Join(failure,drainErr,server.Shutdown(shutdown))
+}
+
+// Reject conflicting mode flags before the legacy root lock or peer scan.
+func checkWorkerFlags()error{
+ if *workerConfigPath==""{
+  if *workerInitialize{return errors.New("-worker-init requires -worker-config")}
+  return nil
+ }
+ if *protectedDB!=""||*protectedInit||*protectedCredentials!=""{return errors.New("worker and origin modes require separate invocations")}
+ var unexpected string
+ flag.Visit(func(f *flag.Flag){if f.Name!="worker-config"&&f.Name!="worker-init"{unexpected=f.Name}})
+ if unexpected!=""{return fmt.Errorf("worker mode does not accept -%s",strings.TrimSpace(unexpected))}
+ return nil
+}

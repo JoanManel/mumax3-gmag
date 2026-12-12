@@ -1,0 +1,47 @@
+name: Protected worker validation
+'on':
+  push:
+    branches: [gmag/ci-protected-worker]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Protected worker and regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          python gmag/tests/sqlite-schema/test_schema.py
+          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/... ./gmag/tests/mock-mumax
+          go vet -mod=readonly ./cmd/mumax3-server ./cmd/mumax3-server/internal/... ./gmag/tests/mock-mumax
+          go build -mod=readonly -o "$RUNNER_TEMP/server.exe" ./cmd/mumax3-server
+          go build -mod=readonly -o "$RUNNER_TEMP/mock.exe" ./gmag/tests/mock-mumax
+          export GMAG_SERVER_BIN="$RUNNER_TEMP/server.exe"
+          export GMAG_MOCK_BIN="$RUNNER_TEMP/mock.exe"
+          go test -mod=readonly -count=1 -v -timeout=120s -run '^TestHosted' ./cmd/mumax3-server
+      - name: Linux race tests
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+        run: go test -mod=readonly -race -count=3 -timeout=180s ./cmd/mumax3-server/internal/protectedworker ./cmd/mumax3-server/internal/attemptfs ./cmd/mumax3-server/internal/origingrant ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/checkedexec
