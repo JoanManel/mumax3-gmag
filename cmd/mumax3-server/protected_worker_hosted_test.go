@@ -1,11 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +98,12 @@ func testHostedWorker(t *testing.T,root,addr,id,mock,job string,exit int,failOri
 	if exit!=0{status="1"}
 	data,e:=os.ReadFile(filepath.Join(out,"exitstatus"))
 	if e!=nil||string(data)!=status{t.Fatal(string(data),e)}
+	if rec.Terminal.LogSHA256!=fmt.Sprintf("%x",sha256.Sum256(log))||rec.Terminal.LogBytes!=int64(len(log))||
+		rec.Terminal.DurationNS!=int64(x.r.Child.Duration)||rec.Terminal.StartNS!=x.r.Child.StartedAt.UnixNano()||rec.Terminal.ExitCode!=exit{t.Fatal(rec.Terminal,x.r.Child)}
+	data,e=os.ReadFile(filepath.Join(out,"stdout.txt"))
+	if e!=nil||string(data)!=string(log){t.Fatal(string(data),e)}
+	data,e=os.ReadFile(filepath.Join(out,"duration"))
+	if e!=nil||string(data)!=strconv.FormatInt(int64(x.r.Child.Duration),10){t.Fatal(string(data),e)}
 	if exit==0{
 		data,e=os.ReadFile(filepath.Join(out,"mock-result.txt"))
 		if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
