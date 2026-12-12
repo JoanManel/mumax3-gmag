@@ -100,6 +100,12 @@ func barrier(ctx context.Context, dir string) error {
 
 func run(args []string, getenv func(string) (string, bool), stdout, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, "mock-mumax:", err); return 2 }
+	// Inventory fixture for the actual controlled worker service tests.
+	if len(args)==2&&args[0]=="--query-gpu=uuid"&&args[1]=="--format=csv,noheader,nounits"{
+		raw,ok:=getenv("GMAG_MOCK_UUIDS");if !ok{return fail(errors.New("inventory fixture required"))}
+		if raw!=""{fmt.Fprintln(stdout,strings.ReplaceAll(raw,",","\n"))}
+		return 0
+	}
 	fs := flag.NewFlagSet("mock-mumax", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	test := fs.Bool("test", false, "probe fixture GPU")
@@ -123,6 +129,7 @@ func run(args []string, getenv func(string) (string, bool), stdout, stderr io.Wr
 		fmt.Fprintf(stdout, "GPU info: mock fixture %s\n", ids[*gpu])
 	}
 	if *test {
+		if forbidden,_:=getenv("GMAG_MOCK_FORBID_PROBE");forbidden=="1"{return fail(errors.New("unexpected simulator probe"))}
 		if fs.NArg() != 0 { return fail(errors.New("unexpected probe input")) }
 		return 0
 	}
