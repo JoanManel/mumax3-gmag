@@ -292,6 +292,10 @@ func TestHostedProtectedOrigin(t *testing.T){
 		res,e:=protectedworker.RunOnce(m,b,cfg)
 		if e!=nil||!res.NoGrant||!m.Snapshot()[0].Eligible()||res.LogPath!=""{t.Fatal(res,e,m.Snapshot())}
 	})
+	if canTestContainment(){
+		t.Run("contained_worker_success",func(t *testing.T){testHostedWorker(t,root,addr,id,mock,"h",0,nil,true)})
+		t.Run("contained_worker_failed_exit",func(t *testing.T){testHostedWorker(t,root,addr,id,mock,"i",7,nil,true)})
+	}
 	var lost gpucontrol.Token
 	t.Run("worker_origin_loss",func(t *testing.T){lost=testHostedWorker(t,root,addr,id,mock,"g",0,stop)})
 	if lost.OperationID==""{t.Fatal("missing failed worker token")}
