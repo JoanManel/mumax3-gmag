@@ -56,3 +56,14 @@ func(a *linuxAuthority)close()error{
  if e!=nil||!empty{return errors.Join(e,closeErr,errors.New("cgroup retained: not verified empty"))}
  return errors.Join(closeErr,os.Remove(a.path))
 }
+
+func CheckContainment(root string)error{
+ if !filepath.IsAbs(root){return errors.New("explicit delegated cgroup v2 parent required")}
+ canonical,e:=filepath.EvalSymlinks(root);if e!=nil{return e}
+ var stat unix.Statfs_t
+ if e=unix.Statfs(canonical,&stat);e!=nil{return e}
+ if stat.Type!=unix.CGROUP2_SUPER_MAGIC{return errors.New("not cgroup v2")}
+ info,e:=os.Stat(canonical);if e!=nil{return e}
+ if !info.IsDir(){return errors.New("cgroup parent is not a directory")}
+ return nil
+}
