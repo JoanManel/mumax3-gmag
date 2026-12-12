@@ -128,3 +128,8 @@ Draft PR #3 stacked on PR #2, source commit ffe2206261949e14b07f890b4665833cb6a0
 ## External GPU permission — durable slice (G3.3b.2)
 
 Draft PR #3 remains stacked on PR #2. G3.3b.1 CI 49018477311 at 186f883bd3123735c6b13c4fdb7b268835916454 verified success Linux/Windows Go 1.26.12, 44 PASS entries per OS including subtests, 7 schema tests and Linux race detector. New slice adds private managed initialization/reopen, schema v2, atomic permission persistence and six Go/five SQL regression tests; ordinary unmanaged v1 remains unchanged. See external-permission.md. Local syntax/SQL preparation reported passed, new full native CI pending. No runtime activation, migration of operational DB, external API, merge or deployment. Next: verify CI; design durable receipts and distinct control revision, no shared wire contract until G0.3 agreement.
+
+
+### G3.3b.2 hosted validation verified
+
+Run 49027740323 at 8d7926c90103ab6d2adcb8c6ebef2b62f61bc76e completed/success; jobs 150804170130 (Linux) and 150804170684 (Windows). Go 1.26.12, 50 PASS entries per OS including subtests, seven v1 schema tests and five v2 schema tests on each OS, all six new durable tests passed. gpucontrol 0.380s Linux / 6.102s Windows; Linux race count=5 6.621s. Module verification, affected packages, vet and server build passed. Supersedes pending CI statement. No physical validation, migration of operational state, activation or deployment. Next G3.3b.3: internal control revision and atomic durable receipts, group permission changes, conservative replay/recovery; shared protocol remains unapproved.
