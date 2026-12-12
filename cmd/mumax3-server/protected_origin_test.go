@@ -304,4 +304,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	lostReceipt:=call("POST","/gmag/v1/query",testWorker,originRequest{OriginID:id,OperationID:lost.OperationID,GPU:fixtureGPU},200)
 	if lostReceipt.Record==nil||lostReceipt.Record.State!=origingrant.Uncertain{t.Fatal(lostReceipt)}
 
+	if canTestContainment(){
+		t.Run("controlled_worker_service",func(t *testing.T){testControlledWorkerService(t,root,addr,id,server,mock)})
+	}
 }
