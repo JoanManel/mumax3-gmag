@@ -34,8 +34,8 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string)
  init:=exec.Command(server,"-worker-config",cfg,"-worker-init")
  init.Env=hostedEnv(fixtureGPU,"")
  if b,e:=init.CombinedOutput();e!=nil{t.Fatal(string(b),e)}
- writeJob(t,root,"h.mx3")
- writeJob(t,root,"i.mx3")
+ writeJob(t,root,"j.mx3")
+ writeJob(t,root,"k.mx3")
  logfile:=filepath.Join(private,"service.log")
  f,e:=os.Create(logfile);if e!=nil{t.Fatal(e)}
  cmd:=exec.Command(server,"-worker-config",cfg)
@@ -83,12 +83,14 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string)
   code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
   return e==nil&&code==200&&r.GPUs[0].Drained
  })
- data,e:=os.ReadFile(filepath.Join(root,"user","nested","h.out","mock-result.txt"))
+ data,e:=os.ReadFile(filepath.Join(root,"user","nested","j.out","mock-result.txt"))
  if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
  // Wait across a polling interval; no second job may start after drain.
  time.Sleep(1200*time.Millisecond)
- if _,e=os.Stat(filepath.Join(root,"user","nested","i.out"));!os.IsNotExist(e){t.Fatal("unexpected second publication",e)}
+ if _,e=os.Stat(filepath.Join(root,"user","nested","k.out"));!os.IsNotExist(e){t.Fatal("unexpected second publication",e)}
  code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
  if e!=nil||code!=200||!v.GPUs[0].Drained||v.GPUs[0].Token!=(gpucontrol.Token{}){t.Fatal(code,v,e)}
+ code2,reply,e:=protectedRequest(origin,"POST","/gmag/v1/grant",testWorker,originRequest{OriginID:id,OperationID:strings.Repeat("f",32),GPU:fixtureGPU})
+ if e!=nil||code2!=200||reply.Record==nil||reply.Record.Job!="user/nested/k.mx3"{t.Fatal("second input not available after drain",reply,e)}
  t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, drain and no second publication verified")
 }
