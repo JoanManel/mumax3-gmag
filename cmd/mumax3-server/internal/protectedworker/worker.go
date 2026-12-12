@@ -294,3 +294,26 @@ func(c client) uploadLog(req origingrant.Request,name string,size int64)error{
  if resp.StatusCode!=200||n!=0{return errors.New("worker log upload not acknowledged")}
  return nil
 }
+
+// Ready is a nonmutating preflight. It is not grant evidence; a subsequent
+// ambiguous grant is still retained as uncertain. Never send credentials
+// until the local configuration is validated.
+func Ready(cfg Config,b gpubinding.Binding)error{
+ if _,e:=validate(cfg,b);e!=nil{return e}
+ tr:=&http.Transport{DisableKeepAlives:true,Proxy:nil}
+ defer tr.CloseIdleConnections()
+ client:=&http.Client{Transport:tr,Timeout:cfg.RequestTimeout,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ u:=url.URL{Scheme:"http",Host:cfg.Origin,Path:"/gmag/v1/status"}
+ req,e:=http.NewRequest(http.MethodPost,u.String(),nil);if e!=nil{return e}
+ req.Header.Set("Authorization","Bearer "+cfg.Credential)
+ resp,e:=client.Do(req);if e!=nil{return e}
+ defer resp.Body.Close()
+ if resp.StatusCode!=200{return errors.New("origin status unavailable")}
+ if resp.ContentLength<0&&len(resp.TransferEncoding)==0{return errors.New("unframed origin status")}
+ data,e:=io.ReadAll(io.LimitReader(resp.Body,65537));if e!=nil||len(data)>65536{return errors.New("invalid origin status")}
+ var out origingrant.Reply
+ d:=json.NewDecoder(bytes.NewReader(data));d.DisallowUnknownFields()
+ if e=d.Decode(&out);e!=nil{return e}
+ if e=d.Decode(new(any));e!=io.EOF||out.OriginID!=cfg.OriginID||out.Found||out.Record!=nil{return errors.New("origin status identity mismatch")}
+ return nil
+}
