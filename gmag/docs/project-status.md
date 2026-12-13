@@ -308,3 +308,6 @@ R2 offline exact checkpoint 68274a12f90c0baa569a429923de428f41aebc8c passed CI 4
 
 ## R3b completed-publication reconciliation candidate
 R3a exact checkpoint f32189069f5fe6fbb6f2163883cb030f3dac5d27 passed CI 49156529899. R3b adds preview/commit for healthy-epoch uncertain Finishing tokens under existing deny, exact historical empty-tree and terminal/log evidence plus fresh origin final-byte verification. Missing local receipt allowed only with matching fresh origin record; any existing contradictory receipt blocks. Exclusive audit intent and manager snapshot CAS, no new permission or global recovery-fence clearance. See reconciliation.md. Native candidate validation required. No operational or external protocol change.
+
+## R3c1 standalone interrupted-epoch candidate
+Individual evidenced reconciliation may proceed under the standalone global recovery fence while preserving native intent; no admission/drain acknowledged until an explicit, audited all-GPU deny-and-clear transaction after all tokens resolved. Rechecks exclusive lock and full persisted state. No schema, managed continuity or external protocol change. Standalone original un-restored state assumption remains; no physical release claim. Managed recovery and atomic audit design remain separate. R3b CI 49157037865 and R3c1 candidate validation tracked separately.

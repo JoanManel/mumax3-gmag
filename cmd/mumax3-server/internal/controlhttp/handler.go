@@ -89,11 +89,29 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
   if r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,page)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,script)}
   return
- case "/control/v1/status","/control/v1/permission","/control/v1/drain-all","/control/v1/recovery","/control/v1/recovery-origin","/control/v1/recovery-spool","/control/v1/recovery-publication","/control/v1/recovery-process","/control/v1/reconcile-denied-preview","/control/v1/reconcile-denied-commit","/control/v1/reconcile-completed-preview","/control/v1/reconcile-completed-commit":
+ case "/control/v1/status","/control/v1/permission","/control/v1/drain-all","/control/v1/recovery","/control/v1/recovery-origin","/control/v1/recovery-spool","/control/v1/recovery-publication","/control/v1/recovery-process","/control/v1/reconcile-denied-preview","/control/v1/reconcile-denied-commit","/control/v1/reconcile-completed-preview","/control/v1/reconcile-completed-commit","/control/v1/reconcile-epoch-preview","/control/v1/reconcile-epoch-disable-all-commit":
  default:http.NotFound(w,r);return
  }
  auth:=r.Header.Get("Authorization")
  if !strings.HasPrefix(auth,"Bearer ")||subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth,"Bearer ")),[]byte(h.token))!=1{http.Error(w,"unauthorized",401);return}
+ // Standalone epoch recovery is an explicitly named deny-all action.
+ if r.URL.Path=="/control/v1/reconcile-epoch-preview"||r.URL.Path=="/control/v1/reconcile-epoch-disable-all-commit"{
+  if r.Method!="POST"{http.Error(w,"POST required",405);return}
+  if h.manager.ManualReadOnly(){http.Error(w,"managed epoch recovery unavailable",403);return}
+  if h.recovery==nil{http.Error(w,"recovery diagnostics unavailable",503);return}
+  var in struct{Session,Revision string}
+  d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,1024));d.DisallowUnknownFields()
+  if e:=d.Decode(&in);e!=nil{http.Error(w,"invalid epoch request",400);return}
+  if e:=d.Decode(new(any));e!=io.EOF{http.Error(w,"invalid epoch request",400);return}
+  rev,e:=strconv.ParseInt(in.Revision,10,64)
+  if e!=nil||rev<0||strconv.FormatInt(rev,10)!=in.Revision{http.Error(w,"invalid revision",400);return}
+  h.mu.Lock();defer h.mu.Unlock()
+  if h.stopping{http.Error(w,"worker stopping",503);return}
+  if in.Session!=h.session{http.Error(w,"stale session",409);return}
+  w.Header().Set("Content-Type","application/json")
+  _=json.NewEncoder(w).Encode(h.recovery.ReconcileStandaloneEpoch(r.Context(),rev,r.URL.Path=="/control/v1/reconcile-epoch-disable-all-commit"))
+  return
+ }
  // Explicit recovery is separate from allocation; managed allocation
  // remains read-only. No caller-supplied evidence or permission is accepted.
  if r.URL.Path=="/control/v1/reconcile-denied-preview"||r.URL.Path=="/control/v1/reconcile-denied-commit"||r.URL.Path=="/control/v1/reconcile-completed-preview"||r.URL.Path=="/control/v1/reconcile-completed-commit"{
