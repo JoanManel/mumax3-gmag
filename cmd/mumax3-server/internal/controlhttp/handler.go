@@ -28,12 +28,15 @@ var script string
 type Device struct {
  gpucontrol.DurableStatus
  Eligible,Drained bool
+ ExternalAllowed *bool `json:",omitempty"`
+ LocalDrained bool
 }
 type View struct {
  Session string
  Revision string
  Stopping bool
  ManualReadOnly bool
+ Mode string
  GPUs []Device
 }
 type Command struct {
@@ -68,7 +71,13 @@ func NewWithRecovery(m *gpucontrol.DurableManager,address,token,spool string,ori
 func(h *Handler) view()View{
  revision,states:=h.manager.View()
  v:=View{Session:h.session,Revision:strconv.FormatInt(revision,10),Stopping:h.stopping,ManualReadOnly:h.manager.ManualReadOnly(),GPUs:[]Device{}}
- for _,s:=range states{v.GPUs=append(v.GPUs,Device{s,s.Eligible()&&!h.stopping,s.Drained()})}
+ v.Mode="standalone"
+ if v.ManualReadOnly{v.Mode="managed"}
+ for _,s:=range states{
+  d:=Device{DurableStatus:s,Eligible:s.Eligible()&&!h.stopping,Drained:s.Drained(),LocalDrained:s.LocalDrainObserved()}
+  if allowed,managed:=s.ExternalPermission();managed{d.ExternalAllowed=&allowed}
+  v.GPUs=append(v.GPUs,d)
+ }
  return v
 }
 func(h *Handler) Stop()error{

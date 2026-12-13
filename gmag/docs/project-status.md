@@ -335,3 +335,6 @@ S3a checkpoint 63eff16900181e8ff736796683f06fb1a71251b3 passed both native jobs 
 
 ## S4 scientific compatibility candidate
 Adds public upstream OVF/PNG transport and decoder checks to native hosted origin tests and a deterministic phase-7 fixture generator/comparator. FunctionFromDatafile uses os.Open; no remote CSV support claimed and no engine modification. No real CUDA or mixed-host execution. S3b and S4 native acceptance tracked separately. See scientific-compatibility.md. Next: phase 4 UI after native candidate acceptance.
+
+## U1 web interface candidate
+S3b checkpoint f149f466b1e5ef53e2dbe9f65fcf810c4e68f57e passed CI 49164498465; S4 checkpoint 8efdd43c038631f5f2c7620addc1f69f9ce0bcac passed both native jobs in CI 49164928925. No physical science acceptance. U1 introduces mode-aware local compute monitoring and responsive legacy layout, no managed allocation controls in DOM, additive local per-device projection. Protected history and authorized result navigation remain U2; real browser acceptance U3. No engine, external protocol or production changes.
