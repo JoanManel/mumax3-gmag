@@ -335,3 +335,15 @@ S3a checkpoint 63eff16900181e8ff736796683f06fb1a71251b3 passed both native jobs 
 
 ## S4 scientific compatibility candidate
 Adds public upstream OVF/PNG transport and decoder checks to native hosted origin tests and a deterministic phase-7 fixture generator/comparator. FunctionFromDatafile uses os.Open; no remote CSV support claimed and no engine modification. No real CUDA or mixed-host execution. S3b and S4 native acceptance tracked separately. See scientific-compatibility.md. Next: phase 4 UI after native candidate acceptance.
+
+## U1 web interface candidate
+S3b checkpoint f149f466b1e5ef53e2dbe9f65fcf810c4e68f57e passed CI 49164498465; S4 checkpoint 8efdd43c038631f5f2c7620addc1f69f9ce0bcac passed both native jobs in CI 49164928925. No physical science acceptance. U1 introduces mode-aware local compute monitoring and responsive legacy layout, no managed allocation controls in DOM, additive local per-device projection. Protected history and authorized result navigation remain U2; real browser acceptance U3. No engine, external protocol or production changes.
+
+## U2a protected history candidate
+U1 checkpoint 240e81b94abb5986fb70cc5a852a8880e9caea09 passed CI 49165498743. Adds administrator-only paginated read projection and origin dashboard, no scheduler or allocation mutation; historical results and orphan outputs distinguished. U2b authorized result navigation, U3 browser tests pending. No GPUadmin change.
+
+## U2b result navigation candidate
+U2a checkpoint f150e7ab1419a7933f8c1a77684d2b3332c7709a passed CI 49167003248. Adds authenticated job-scoped final output listing and attachment download, completed metadata matching and explicit unverified historical output. 64 MiB browser cap; no full-tree verification or new authority. U3 browser acceptance pending.
+
+## U3 usability candidate
+U2b checkpoint 967243855fbfcf3214da0bd94328d928ad21516b passed CI 49167590928. Adds explicit loaded-history filters, result response sequencing, browser request timeouts and reproducible real Chromium synthetic fixture. Browser execution and native candidate acceptance required. No GPUadmin API change. Next phase 5 after UI acceptance.

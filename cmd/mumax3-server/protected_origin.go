@@ -57,6 +57,8 @@ type protectedOrigin struct {
 	fileLocks sync.Map // operation ID -> *sync.Mutex
  observation sync.Mutex // at most one explicit re-verification per origin
  bulkTimeout time.Duration
+ historyObservation sync.Mutex
+ resultObservation sync.Mutex
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -215,6 +217,7 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
+ case "/dashboard","/dashboard.js","/gmag/v1/dashboard-history","/gmag/v1/dashboard-results","/gmag/v1/dashboard-download":p.serveDashboard(w,r);return
 	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/verify-publication-large","/gmag/v1/verify-pending-publication-large","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}

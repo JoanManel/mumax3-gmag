@@ -49,3 +49,11 @@ Phase 3 S3a: optional separate authenticated bulk request budget and independent
 S3b candidate: explicitly requested large verification and recovery using enrolled BulkTimeout; original fast diagnostic bounds unchanged. See scientific-large-results.md. Native and physical acceptance remain separate.
 
 S4 candidate: actual upstream format decoding through protected transport, reproducible phase-7 scientific fixture and comparator. Direct os.Open CSV limitation documented; real cross-OS CUDA tests remain phase 7. See [scientific compatibility](scientific-compatibility.md). Next phase: UI, preserving the approved single-column user job history and standalone-only allocation controls.
+
+Phase 4 U1: mode-aware worker dashboard and single-column legacy user history. U2: protected origin queue and result navigation. U3: real browser and scale acceptance. See ui-requirements.md.
+
+U2a: protected origin administrator history projection and single-column history page. U2b: authorized result access; U3: real browser acceptance. See ui-requirements.md.
+
+U2b candidate: authenticated read-only job-scoped result navigation; 64 MiB browser download limit, large files via authorized storage. U3 browser acceptance remains. No GPUadmin change.
+
+U3 candidate: loaded-history filters, real-browser fixture and explicit refresh semantics. Actual browser/native acceptance remains separately recorded. Phase 5 joint GPUadmin integration follows.

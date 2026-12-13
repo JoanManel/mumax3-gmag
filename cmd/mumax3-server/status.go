@@ -55,20 +55,28 @@ const templText = `
 </tr>
 {{end}}
 
-<html>
+<!doctype html>
+<html lang="en">
 
 <head>
+	<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MuMax-server</title>
 	<style>
-		body{font-family:monospace; margin-left:5%; margin-top:1em}
-		p{margin-left: 2em}
-		h3{margin-left: 2em}
+		body{font-family:system-ui,sans-serif; margin:1em auto; padding:0 1em; max-width:1440px; color:#222; background:#fafafa}
+		.upper{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:1em}
+		.panel{min-width:0;background:#fff;border:1px solid #d5d9df;border-radius:6px;padding:1em;margin-bottom:1em}
+		.full{grid-column:1/-1}
+		.user-jobs{display:block;width:100%} .user-jobs details{display:block;width:100%;margin:.6em 0;border-top:1px solid #ddd;padding:.7em 0}
+		.user-jobs summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+		table{border-collapse:collapse;width:100%;font-size:.9em}td{padding:.35em;overflow-wrap:anywhere} .table-wrap{overflow-x:auto}
+		@media(max-width:800px){.upper{grid-template-columns:1fr}}
+		p{margin:.5em 0}
+		h2,h3{margin:.3em 0 .7em}
 		a{text-decoration: none; color:#0000AA}
 		a:hover{text-decoration: underline; cursor: hand;}
 		.FAILED{color:red; font-weight:bold}
 		.RUNNING{font-weight: bold; color:blue}
 		.QUEUED{color:black}
 		.FINISHED{color: grey}
-		.active, .collapsible:hover {cursor:pointer; font-weight:normal; background-color:#eee; width:50%;}
 	</style>
 </head>
 
@@ -97,7 +105,7 @@ setTimeout(refreshPage, 60000);
 
 Uptime: {{.Uptime}} <br/>
 
-<h2>Peer nodes</h2>
+<div class="upper"><section class="panel"><h2>Peer nodes</h2>
 
 	<b>scan</b> {{.IPRange}}<br/>
 	<b>ports</b> {{.Ports}}<br/>
@@ -106,7 +114,7 @@ Uptime: {{.Uptime}} <br/>
 		<a href="http://{{$k}}">{{$k}}</a> <br/>
 	{{end}}
 
-<h2>Compute service</h2><p>
+</section><section class="panel"><h2>Compute service</h2><p>
 
 	<b>mumax:</b>
 	{{with .MumaxVersion}}
@@ -126,7 +134,7 @@ Uptime: {{.Uptime}} <br/>
 	</p>
 	
 	
-	<h3>Running jobs</h3><p>
+	</section><section class="panel full"><h2>Running jobs</h2><div class="table-wrap">
 		<table>
 			{{range $k,$v := .Processes}}
 				<tr>
@@ -137,10 +145,9 @@ Uptime: {{.Uptime}} <br/>
 				</tr>
 			{{end}}
 		</table>
-	</p>
+	</div></section></div>
 
-
-<h2>Queue service</h2><p>
+<section class="panel"><h2>Queue service</h2>
 
 	<h3>Users</h3><p>
 	<table>
@@ -151,33 +158,32 @@ Uptime: {{.Uptime}} <br/>
 	<b>Next job for:</b> {{.NextUser}}
 	</p>
 
-	<h3>Jobs</h3>
+</section><section class="panel user-jobs"><h2>User jobs</h2>
 		<button onclick='doEvent("LoadJobs", "")'>Reload all</button> (consider reloading just your own files). <br/>
 		<button onclick='doEvent("WakeupWatchdog", "")'>Wake-up Watchdog</button> (re-queue dead simulations right now).
 	{{range $k,$v := .Users}}
-		<a id="{{$k}}"></a>
-		<h3 title="Click to show/hide" class="collapsible" onclick='this.classList.toggle("active");var cont=this.nextElementSibling;if (cont.style.display==="none") {cont.style.display="block"; window.location.hash = "{{$k}}";} else cont.style.display = "none";'>
-		&dtrif; {{$k}}</h3><p>
-
-		<b>Jobs</b>
-		<button onclick='doEvent("LoadUserJobs", "{{$k}}")'>Reload</button> (only needed when you changed your files on disk)
-
-		<table> {{range $v.Jobs}} {{template "Job" .}} {{end}} </table>
-		</p>
+		<details id="{{$k}}">
+		<summary>{{$k}}</summary>
+		<p><b>Jobs</b>
+		<button onclick='doEvent("LoadUserJobs", "{{$k}}")'>Reload</button> (only needed when you changed your files on disk)</p>
+		<div class="table-wrap"><table> {{range $v.Jobs}} {{template "Job" .}} {{end}} </table></div>
+		</details>
 	{{end}}
-	</p>
-	<script>
-		//let's collapse all job lists.
-		var collapsibleElements = document.getElementsByClassName("collapsible");
-		var hash = self.location.hash;
-		for (var i = 0; i < collapsibleElements.length; i++) {
-			if(hash=="" || !collapsibleElements[i].textContent.includes(hash.split("#")[1]) ) { //If there's an anchor link. Let's open that user !
-				collapsibleElements[i].classList.toggle("active");
-				var cont = collapsibleElements[i].nextElementSibling;
-				cont.style.display=(cont.style.display==="none"?"block":"none");
-			}
-		}
-	</script>
+</section>
+<script>
+const users=document.querySelectorAll(".user-jobs details");
+let opened=new Set();
+try{const saved=JSON.parse(sessionStorage.getItem("gmag-open-users")||"[]");if(Array.isArray(saved))opened=new Set(saved);}catch(e){}
+let hash="";
+try{hash=decodeURIComponent(location.hash.slice(1));}catch(e){}
+for(const user of users){
+ user.open=opened.has(user.id)||user.id===hash;
+ user.addEventListener("toggle",()=>{
+  if(user.open)opened.add(user.id);else opened.delete(user.id);
+  try{sessionStorage.setItem("gmag-open-users",JSON.stringify([...opened]));}catch(e){}
+ });
+}
+</script>
 </body>
 </html>
 `
