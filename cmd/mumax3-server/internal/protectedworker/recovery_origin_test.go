@@ -9,6 +9,7 @@ import (
  "path/filepath"
  "reflect"
  "strings"
+ "sync"
  "testing"
  "time"
 
@@ -26,7 +27,9 @@ func TestRecoveryOriginExactQueryOnly(t *testing.T){
  var expected origingrant.Request
  response:="absent"
  calls:=0
+ var mu sync.Mutex
  server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  mu.Lock();defer mu.Unlock()
   calls++
   if r.Method!="POST"||r.URL.Path!="/gmag/v1/query"||r.Header.Get("Authorization")!="Bearer "+secret{t.Error("wrong query")}
   var in origingrant.ClaimRequest
@@ -54,15 +57,29 @@ func TestRecoveryOriginExactQueryOnly(t *testing.T){
   {"invalid","invalid_record",""},
   {"valid","historical_record_observed","no_grant"},
  }{
-  response=tc.input
+  mu.Lock();response=tc.input;mu.Unlock()
   got:=i.ObserveOrigin(context.Background(),tok.UUID,tok.OperationID)
   if got.Result!=tc.want||got.OriginState!=tc.state||got.StateChanged||got.ProcessEvidence!="not_checked"{t.Fatal(got,tc)}
  }
- if calls!=4{t.Fatal(calls)}
+ mu.Lock();count:=calls;mu.Unlock()
+ if count!=4{t.Fatal(count)}
  if !reflect.DeepEqual(before,m.ObserveRecovery()){t.Fatal("query mutated authority")}
  after,e:=os.ReadFile(path);if e!=nil||string(db)!=string(after){t.Fatal("query modified database",e)}
  if _,e=m.BeginClaim(tok.UUID,"other");e==nil{t.Fatal("historical record released uncertain GPU")}
  i.querySlot<-struct{}{}
  if got:=i.ObserveOrigin(context.Background(),tok.UUID,tok.OperationID);got.Result!="busy"{t.Fatal(got)}
  <-i.querySlot
+}
+
+func TestObservedTerminalRecordIsHistorical(t *testing.T){
+ s:=gpucontrol.Status{JobID:"user/job.mx3"}
+ r:=origingrant.Record{Job:s.JobID,ExitStatus:0,HeartbeatNS:1,
+  Manifest:origingrant.Manifest{SHA256:strings.Repeat("a",64),Files:1,Bytes:2},
+  Terminal:origingrant.TerminalEvidence{StartNS:1,DurationNS:1,ExitCode:0,LogSHA256:strings.Repeat("b",64),LogBytes:1}}
+ for _,state:=range []origingrant.State{origingrant.Sealed,origingrant.Installing,origingrant.Completed}{
+  r.State=state
+  if !validObservedRecord(r,s){t.Fatal("valid historical record rejected",state)}
+ }
+ r.Job="other/job.mx3"
+ if validObservedRecord(r,s){t.Fatal("wrong job accepted")}
 }

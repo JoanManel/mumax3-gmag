@@ -66,6 +66,7 @@ func validObservedRecord(r origingrant.Record,s gpucontrol.Status)bool{
  case origingrant.Sealed,origingrant.Installing,origingrant.Completed:
   // Reuse seal invariants for the terminal publication record. A matching
   // historical manifest does not prove that the final files still exist.
+  r.State=origingrant.Sealed
   return (r.ExitStatus==0||r.ExitStatus==1)&&sealed(r,r.Job,r.ExitStatus)&&r.Terminal.Valid(r.ExitStatus)
  }
  return false

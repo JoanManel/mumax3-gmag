@@ -1,6 +1,7 @@
 package controlhttp
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -52,4 +53,28 @@ func TestRecoveryEndpointReadOnlyAndDirtyRestart(t *testing.T) {
 	if !reflect.DeepEqual(before,m.ObserveRecovery()){t.Fatal("diagnostic endpoint mutated manager")}
 	after,e:=os.ReadFile(path);if e!=nil||string(db)!=string(after){t.Fatal("diagnostic endpoint changed database",e)}
 	if _,e=m.BeginClaim("GPU-a","peer");e==nil{t.Fatal("diagnostic released uncertain GPU")}
+}
+
+func TestRecoveryOriginEndpointAuthorization(t *testing.T){
+ m,e:=gpucontrol.Initialize(filepath.Join(t.TempDir(),"state.db"),[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
+ if e!=nil{t.Fatal(e)}
+ defer m.Close()
+ secret:=strings.Repeat("a",64)
+ h,e:=NewWithRecovery(m,"127.0.0.1:12345",secret,t.TempDir(),nil);if e!=nil{t.Fatal(e)}
+ for _,tc:=range []struct{method,token,body string;want int}{
+  {"POST","","{}",401},
+  {"GET",secret,"",405},
+  {"POST",secret,"{}",400},
+  {"POST",secret,`{"UUID":"GPU-a","OperationID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","Origin":"127.0.0.1:9"}`,400},
+  {"POST",secret,`{"UUID":"GPU-a","OperationID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`,200},
+ }{
+  r:=httptest.NewRequest(tc.method,"http://127.0.0.1:12345/control/v1/recovery-origin",bytes.NewBufferString(tc.body))
+  if tc.token!=""{r.Header.Set("Authorization","Bearer "+tc.token)}
+  w:=httptest.NewRecorder();h.ServeHTTP(w,r)
+  if w.Code!=tc.want{t.Fatal(tc,w.Code,w.Body.String())}
+  if tc.want==200{
+   var out protectedworker.OriginObservation
+   if e=json.Unmarshal(w.Body.Bytes(),&out);e!=nil||out.Result!="not_eligible"{t.Fatal(out,e)}
+  }
+ }
 }
