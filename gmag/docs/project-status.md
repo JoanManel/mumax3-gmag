@@ -347,3 +347,6 @@ U2a checkpoint f150e7ab1419a7933f8c1a77684d2b3332c7709a passed CI 49167003248. A
 
 ## U3 usability candidate
 U2b checkpoint 967243855fbfcf3214da0bd94328d928ad21516b passed CI 49167590928. Adds explicit loaded-history filters, result response sequencing, browser request timeouts and reproducible real Chromium synthetic fixture. Browser execution and native candidate acceptance required. No GPUadmin API change. Next phase 5 after UI acceptance.
+
+## Physical pilot preparation
+U3 checkpoint 020e5105385e1e550711c4dbf1e74867451c6ab9 passed native and real Chromium synthetic UI CI 49168249822. Operator requests physical window on 2026-12-14, ANA first, then three hosts. Prepare separate private pilot roots, foreground origin/worker, safe rollback, explicit TLS origins, UUID enrollment, no production queue migration or automatic service changes. Pilot helper and native CI artifact packaging; verify candidate CI before use. No real GPU results or authorization to change laboratory equipment yet. See physical-pilot.md. Managed testing conditional on GPUadmin readiness; managed continuity recovery remains blocked.
