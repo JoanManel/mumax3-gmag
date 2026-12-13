@@ -320,3 +320,6 @@ R3c2a checkpoint fb3d3bd4b93e7a67aa3889bc8348214388f87970 passed CI 49158800191.
 
 ## R5 candidate
 Adds exclusive detached evidence manifest creation and read-only inventory verification; documents migration/restore gates. No live backup copy, restore, authority reset, GPUadmin or production changes. R4 and R5 native candidate acceptance tracked in CI. See recovery-backup-migration.md.
+
+## S1 scientific input candidate
+R5 checkpoint 6b20b85e158c2c54bde317cab5c61bfd714e13b9 passed CI 49159895871. New branch for phase 3: explicit per-job input declaration and frozen input snapshot, independent of output manifest. No engine or external contract change. See scientific-inputs.md; candidate native tests required.

@@ -109,7 +109,7 @@ type Store struct { InputRoot, StageRoot string }
 // mutation may have affected staging and the caller must retain uncertainty.
 // Request bodies are streamed; the caller sets network deadlines.
 func (s Store) Do(w http.ResponseWriter, r *http.Request, job, op, action, name, size string) (dirty bool, err error) {
-	rel, input, e := Scope(job, action, name)
+	rel, input, e := transportScope(job, action, name)
 	if e != nil || !validID(op) { return false, ErrScope }
 	if action != "append" && size != "" { return false, ErrScope }
 	if action != "put" && action != "append" && r.ContentLength != 0 { return false, ErrScope }
@@ -119,13 +119,13 @@ func (s Store) Do(w http.ResponseWriter, r *http.Request, job, op, action, name,
 		if e!=nil||expected<0||strconv.FormatInt(expected,10)!=size{return false,ErrScope}
 	}
 	if input {
-		root,e:=os.OpenRoot(s.InputRoot);if e!=nil{return false,e};defer root.Close()
-		return false,read(w,root,rel)
+		return false,s.readFrozen(w,job,op,rel)
 	}
 	staging,e:=os.OpenRoot(s.StageRoot);if e!=nil{return false,e};defer staging.Close()
 	if action=="prepare" {
-		if e=staging.Mkdir(op,0700);os.IsExist(e){return false,ErrConflict}
-		return false,e
+		if e=staging.Mkdir(op,0700);e!=nil{if os.IsExist(e){return false,ErrConflict};return false,e}
+		e=s.freezeInputs(staging,job,op)
+		return e!=nil,e
 	}
 	info,e:=checkPath(staging,op,false)
 	if e!=nil{return false,e}
@@ -203,6 +203,6 @@ func ParseHTTPFS(r *http.Request,job string)(action,name,size string,err error){
 	for k,v:=range q{
 		if k!="size"||action!="append"||len(v)!=1||v[0]==""{return "","","",ErrScope}
 	}
-	if _,_,e=Scope(job,action,name);e!=nil{return "","","",e}
+	if _,_,e=transportScope(job,action,name);e!=nil{return "","","",e}
 	return action,name,q.Get("size"),nil
 }

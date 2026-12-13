@@ -39,3 +39,5 @@ Phases 2 and 3 are the next development priorities. UI work must not bypass reco
 The original v0.1 design and development-slice documents are historical engineering evidence. The v1.0–v1.2 local-control contract and its conformance document supersede earlier statements that grant is not available or that managed manual controls are allowed. The old combined legacy invocation is retained for compatibility, not the protected standalone mode. Physical validation, operational migration and recovery are still open.
 
 Phase 2 candidate implementation is stacked in PR #6. R5 covers detached evidence integrity and migration decision gates; joint managed recovery, full restoration and physical acceptance remain open. Proceed with phase 3 scientific compatibility without weakening those gates.
+
+Phase 3 S1: explicit per-job auxiliary dependencies and private frozen input snapshot, see [scientific inputs](scientific-inputs.md). No engine change; publication provenance and real engine/large-output acceptance remain open.
