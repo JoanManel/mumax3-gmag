@@ -78,12 +78,16 @@ func observeContainment(root *os.Root,s gpucontrol.RecoverySnapshot,d gpucontrol
  start,ss:=readCanonicalEvidence[containmentIntent](root,d.Token.OperationID+".containment-start.json")
  end,es:=readCanonicalEvidence[containmentTerminal](root,d.Token.OperationID+".containment-empty.json")
  if ss!="parsed"{return ss,es,"unknown"}
- if start.Version!=1||start.StoreID!=s.StoreID||!validHex(start.StoreID,16)||start.Token!=d.Token||start.Slot!=d.Identity.Slot||
- start.Peer!=p||start.Job!=d.JobID||start.Revision<=0||start.Revision>s.Revision||!validNative(start.Native)||
- (s.Managed&&(!validHex(start.CheckpointID,16)||start.CheckpointID!=s.RunningCheckpointID))||
- (!s.Managed&&start.CheckpointID!=""){return "identity_mismatch",es,"unknown"}
+ if !matchesContainmentIntent(start,s,d,p){return "identity_mismatch",es,"unknown"}
  ss="launch_intent_recorded"
  if es!="parsed"{return ss,es,"unknown"}
  if end.Version!=1||end.Intent!=start||end.Terminal!=ev||!logMatches{return ss,"inconsistent","unknown"}
  return ss,"terminal_record_consistent","historical_empty_tree_recorded"
+}
+
+func matchesContainmentIntent(start containmentIntent,s gpucontrol.RecoverySnapshot,d gpucontrol.Status,p peerDescriptor)bool{
+ return !(start.Version!=1||start.StoreID!=s.StoreID||!validHex(start.StoreID,16)||start.Token!=d.Token||start.Slot!=d.Identity.Slot||
+ start.Peer!=p||start.Job!=d.JobID||start.Revision<=0||start.Revision>s.Revision||!validNative(start.Native)||
+ (s.Managed&&(!validHex(start.CheckpointID,16)||start.CheckpointID!=s.RunningCheckpointID))||
+ (!s.Managed&&start.CheckpointID!=""))
 }
