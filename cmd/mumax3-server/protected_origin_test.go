@@ -96,6 +96,25 @@ func TestHostedProtectedOrigin(t *testing.T){
 		return r
 	}
 	id:=call("POST","/gmag/v1/status",testWorker,nil,200).OriginID
+ history:=func(token string,in historyRequest,want int)historyPage{
+  t.Helper()
+  raw,_:=json.Marshal(in)
+  q,e:=http.NewRequest("POST","http://"+addr+"/gmag/v1/dashboard-history",bytes.NewReader(raw));if e!=nil{t.Fatal(e)}
+  if token!=""{q.Header.Set("Authorization","Bearer "+token)}
+  resp,e:=hostedHTTP.Do(q);if e!=nil{t.Fatal(e)};defer resp.Body.Close()
+  if resp.StatusCode!=want{t.Fatal(resp.StatusCode,want)}
+  var page historyPage
+  if want==200{if e=json.NewDecoder(resp.Body).Decode(&page);e!=nil{t.Fatal(e)}}
+  return page
+ }
+ history("",historyRequest{Limit:2},401)
+ history(testWorker,historyRequest{Limit:2},403)
+ history(testAdmin,historyRequest{Limit:201},400)
+ history(testAdmin,historyRequest{After:"../invalid.mx3",Limit:2},400)
+ hp:=history(testAdmin,historyRequest{Limit:2},200)
+ if hp.Total!=3||len(hp.Jobs)!=2||hp.Next==""||hp.Counts["queued_candidate"]!=2||hp.Counts["output_unverified"]!=1{t.Fatal(hp)}
+ nextPage:=history(testAdmin,historyRequest{After:hp.Next,Limit:2},200)
+ if len(nextPage.Jobs)!=1||nextPage.Next!=""{t.Fatal(nextPage)}
 	req:=func(n int)originRequest{return originRequest{OriginID:id,OperationID:fmt.Sprintf("%032x",n),GPU:fixtureGPU}}
 	call("POST","/gmag/v1/grant","",req(1),401)
 	call("POST","/gmag/v1/grant",strings.Repeat("d",64),req(1),401)
@@ -107,6 +126,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	}
 	first:=call("POST","/gmag/v1/grant",testWorker,req(1),200)
 	if first.Record==nil||first.Record.Job!="user/nested/a.mx3"||first.Record.State!=origingrant.Active{t.Fatal(first)}
+ if hp=history(testAdmin,historyRequest{Limit:20},200);hp.Counts["active"]!=1{t.Fatal(hp)}
 	replay:=call("POST","/gmag/v1/grant",testWorker,req(1),200)
 	if replay.Record==nil||*replay.Record!=*first.Record{t.Fatal(replay)}
 	call("POST","/gmag/v1/query",testOther,req(1),409)
@@ -273,6 +293,7 @@ func TestHostedProtectedOrigin(t *testing.T){
  published:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
  call("POST","/gmag/v1/verify-pending-publication",testWorker,req(4),409)
 	if published.Record==nil||published.Record.State!=origingrant.Completed||published.Record.Manifest!=sealed.Record.Manifest{t.Fatal(published)}
+ if hp=history(testAdmin,historyRequest{Limit:20},200);hp.Counts["completed"]!=1||hp.Counts["uncertain"]!=2{t.Fatal(hp)}
 	again:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
 	if again.Record==nil||*again.Record!=*published.Record{t.Fatal(again)}
 	call("POST","/gmag/v1/verify-publication",testOther,req(4),409)
