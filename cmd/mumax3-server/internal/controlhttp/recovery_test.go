@@ -126,3 +126,27 @@ func TestRecoveryProcessEndpointAuthorization(t *testing.T){
   }
  }
 }
+
+func TestReconcileDeniedRequiresLocalSessionAndNoCallerProof(t *testing.T){
+ m,e:=gpucontrol.Initialize(filepath.Join(t.TempDir(),"state.db"),[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
+ if e!=nil{t.Fatal(e)}
+ defer m.Close()
+ secret:=strings.Repeat("a",64)
+ h,e:=NewWithRecovery(m,"127.0.0.1:12345",secret,t.TempDir(),nil);if e!=nil{t.Fatal(e)}
+ body:=map[string]any{"UUID":"GPU-a","OperationID":strings.Repeat("b",32),"Session":h.session,"Revision":"0"}
+ for _,route:=range []string{"reconcile-denied-preview","reconcile-denied-commit"}{
+  call:=func(method,token string,want int){
+   t.Helper()
+   b,_:=json.Marshal(body)
+   r:=httptest.NewRequest(method,"http://127.0.0.1:12345/control/v1/"+route,bytes.NewReader(b))
+   if token!=""{r.Header.Set("Authorization","Bearer "+token)}
+   w:=httptest.NewRecorder();h.ServeHTTP(w,r)
+   if w.Code!=want{t.Fatal(w.Code,want,w.Body.String())}
+  }
+  call("POST","",401)
+  call("GET",secret,405)
+  body["Session"]="old";call("POST",secret,409);body["Session"]=h.session
+  body["Proof"]=true;call("POST",secret,400);delete(body,"Proof")
+  call("POST",secret,200)
+ }
+}
