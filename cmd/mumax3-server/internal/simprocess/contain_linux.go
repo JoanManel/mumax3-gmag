@@ -2,6 +2,8 @@ package simprocess
 
 import (
  "errors"
+ "io"
+ "strconv"
  "os"
  "os/exec"
  "path/filepath"
@@ -37,7 +39,13 @@ func(a *linuxAuthority)configure(cmd *exec.Cmd)error{
 }
 func(a *linuxAuthority)attach(pid int)error{return nil} // placed atomically by clone3
 func(a *linuxAuthority)empty()(bool,error){
- b,e:=os.ReadFile(filepath.Join(a.path,"cgroup.events"));if e!=nil{return false,e}
+ // Observe the actual open kernel directory, not a path that could have
+ // been removed/recreated since the launcher was attached.
+ fd,e:=unix.Openat(int(a.fd.Fd()),"cgroup.events",unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW,0)
+ if e!=nil{return false,e}
+ f:=os.NewFile(uintptr(fd),"cgroup.events")
+ b,e:=io.ReadAll(io.LimitReader(f,4097));e=errors.Join(e,f.Close())
+ if e!=nil||len(b)>4096{return false,errors.Join(e,errors.New("invalid cgroup.events read"))}
  found:=false
  empty:=false
  for _,line:=range strings.Split(string(b),"\n"){
@@ -52,6 +60,10 @@ func(a *linuxAuthority)empty()(bool,error){
 }
 func(a *linuxAuthority)close()error{
  empty,e:=a.empty()
+ // Never remove a replacement path in place of the held authority.
+ held,he:=a.fd.Stat()
+ named,ne:=os.Lstat(a.path)
+ if he!=nil||ne!=nil||!os.SameFile(held,named){e=errors.Join(e,he,ne,errors.New("cgroup identity changed"));empty=false}
  closeErr:=a.fd.Close()
  if e!=nil||!empty{return errors.Join(e,closeErr,errors.New("cgroup retained: not verified empty"))}
  return errors.Join(closeErr,os.Remove(a.path))
@@ -66,4 +78,14 @@ func CheckContainment(root string)error{
  info,e:=os.Stat(canonical);if e!=nil{return e}
  if !info.IsDir(){return errors.New("cgroup parent is not a directory")}
  return nil
+}
+
+func(a *linuxAuthority)identity()(ContainmentIdentity,error){
+ var s unix.Stat_t
+ if e:=unix.Fstat(int(a.fd.Fd()),&s);e!=nil{return ContainmentIdentity{},e}
+ b,e:=os.ReadFile("/proc/sys/kernel/random/boot_id")
+ if e!=nil{return ContainmentIdentity{},e}
+ boot:=strings.TrimSpace(string(b))
+ if len(boot)!=36||s.Ino==0{return ContainmentIdentity{},errors.New("invalid native containment identity")}
+ return ContainmentIdentity{Kind:"linux-cgroup-v2",BootID:boot,Device:strconv.FormatUint(uint64(s.Dev),10),Inode:strconv.FormatUint(s.Ino,10)},nil
 }

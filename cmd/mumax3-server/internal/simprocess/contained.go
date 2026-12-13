@@ -30,6 +30,14 @@ type authority interface {
  attach(int) error
  empty()(bool,error)
  close()error
+ identity()(ContainmentIdentity,error)
+}
+
+// ContainmentIdentity describes the live authority, never a reopenable
+// handle. Windows unnamed objects cannot be recovered by this identifier.
+type ContainmentIdentity struct {
+ Kind, BootID, Device, Inode string
+ ObjectNonce string `json:",omitempty"`
 }
 
 func validOperation(id string)bool{
@@ -64,7 +72,20 @@ func RunContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []
  return runContained(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,nil)
 }
 
-func runContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func())(result Result,err error){
+func runContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func())(Result,error){
+ return runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,afterWait,nil)
+}
+
+// RunContainedWithEvidence records the exact native authority before the
+// trusted launcher gate opens. A failing recorder closes the gate and waits
+// for the helper; it cannot start the simulator. Success still requires the
+// existing normal child result, empty tree and successful authority close.
+func RunContainedWithEvidence(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,beforeGate func(ContainmentIdentity)error)(Result,error){
+ if beforeGate==nil{return Result{ExitCode:-1},errors.New("containment recorder required")}
+ return runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,nil,beforeGate)
+}
+
+func runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func(),beforeGate func(ContainmentIdentity)error)(result Result,err error){
  result.ExitCode=-1
  spec:=launchSpec{executable,workdir,gui,cache,input}
  if !validOperation(op)||!spec.valid(){return result,errors.New("invalid contained launch")}
@@ -85,6 +106,11 @@ func runContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []
  if e=a.attach(cmd.Process.Pid);e!=nil{
   _ = gate.Close()
   return result,errors.Join(e,cmd.Wait())
+ }
+ if beforeGate!=nil{
+  identity,e:=a.identity()
+  if e==nil{e=beforeGate(identity)}
+  if e!=nil{_ = gate.Close();return result,errors.Join(e,cmd.Wait())}
  }
  sendErr:=json.NewEncoder(gate).Encode(spec)
  closeErr:=gate.Close()

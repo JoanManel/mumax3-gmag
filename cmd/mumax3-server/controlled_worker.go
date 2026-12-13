@@ -26,6 +26,7 @@ import (
 )
 
 var workerConfigPath=flag.String("worker-config","","Private absolute JSON configuration for controlled worker mode")
+var managedRecoveryInspect=flag.Bool("managed-recovery-inspect",false,"Inspect the stopped original managed worker state without starting authority")
 var workerInitialize=flag.Bool("worker-init",false,"Explicit maintenance initialization of worker DB; probes configured GPUs then exits")
 
 type configuredOrigin struct {
@@ -75,6 +76,7 @@ func effectiveWorkerMode(c workerSettings, initialize bool)(string,error){
 func runControlledWorker()error{
  settings,e:=loadWorkerSettings(*workerConfigPath);if e!=nil{return e}
  mode,e:=effectiveWorkerMode(settings,*workerInitialize);if e!=nil{return e}
+ if *managedRecoveryInspect&&mode!="managed"{return errors.New("managed recovery inspection requires managed mode")}
  for _,name:=range []string{settings.Database,settings.NvidiaSMI,settings.Executable,settings.WorkDir,settings.SpoolDir}{
   if !filepath.IsAbs(name){return errors.New("absolute worker paths required")}
  }
@@ -128,7 +130,7 @@ func runControlledWorker()error{
  m,e:=gpucontrol.Open(settings.Database,inventory);if e!=nil{return e}
  defer m.Close()
  loop,e:=workerloop.New(m,bindings,origins,poll);if e!=nil{return e}
- control,e:=controlhttp.New(m,settings.Listen,settings.AdminToken);if e!=nil{return e}
+ control,e:=controlhttp.NewWithRecovery(m,settings.Listen,settings.AdminToken,settings.SpoolDir,origins);if e!=nil{return e}
  listener,e:=net.Listen("tcp",settings.Listen);if e!=nil{return e}
  defer listener.Close()
  server:=&http.Server{Handler:control,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
@@ -157,12 +159,13 @@ func runControlledWorker()error{
 // Reject conflicting mode flags before the legacy root lock or peer scan.
 func checkWorkerFlags()error{
  if *workerConfigPath==""{
-  if *workerInitialize{return errors.New("-worker-init requires -worker-config")}
+  if *workerInitialize||*managedRecoveryInspect{return errors.New("worker maintenance requires -worker-config")}
   return nil
  }
+ if *managedRecoveryInspect&&(*workerInitialize||flag.NArg()!=0){return errors.New("managed recovery inspection cannot initialize or accept extra arguments")}
  if *protectedDB!=""||*protectedInit||*protectedCredentials!=""{return errors.New("worker and origin modes require separate invocations")}
  var unexpected string
- flag.Visit(func(f *flag.Flag){if f.Name!="worker-config"&&f.Name!="worker-init"{unexpected=f.Name}})
+ flag.Visit(func(f *flag.Flag){if f.Name!="worker-config"&&f.Name!="worker-init"&&f.Name!="managed-recovery-inspect"{unexpected=f.Name}})
  if unexpected!=""{return fmt.Errorf("worker mode does not accept -%s",strings.TrimSpace(unexpected))}
  return nil
 }

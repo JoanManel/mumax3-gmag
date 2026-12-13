@@ -8,21 +8,13 @@ import (
  "golang.org/x/sys/windows"
 )
 
-type windowsAuthority struct{job windows.Handle}
+type windowsAuthority struct{job windows.Handle; nonce string}
 
 func newAuthority(root,op string)(authority,error){
  if root!=""||!validOperation(op){return nil,errors.New("invalid Windows containment configuration")}
- job,e:=windows.CreateJobObject(nil,nil)
+ job,nonce,e:=freshNamedJob(op)
  if e!=nil{return nil,e}
- // A new unnamed job has no breakaway or kill-on-close limits. Verify
- // that invariant before admitting even the waiting trusted helper.
- var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
- e=windows.QueryInformationJobObject(job,windows.JobObjectExtendedLimitInformation,uintptr(unsafe.Pointer(&limits)),uint32(unsafe.Sizeof(limits)),nil)
- if e!=nil||limits.BasicLimitInformation.LimitFlags!=0{
-  _ = windows.CloseHandle(job)
-  return nil,errors.Join(errors.New("unexpected job limits"),e)
- }
- return &windowsAuthority{job},nil
+ return &windowsAuthority{job:job,nonce:nonce},nil
 }
 func(a *windowsAuthority)configure(cmd *exec.Cmd)error{return nil}
 func(a *windowsAuthority)attach(pid int)error{
@@ -49,4 +41,10 @@ func(a *windowsAuthority)close()error{
 func CheckContainment(root string)error{
  if root!=""{return errors.New("Windows job object does not take cgroup root")}
  return nil
+}
+
+// Persist a private random object-name component, never a numeric handle.
+func(a *windowsAuthority)identity()(ContainmentIdentity,error){
+ if a.job==0{return ContainmentIdentity{},errors.New("missing Job Object")}
+ return ContainmentIdentity{Kind:"windows-named-job-v1",ObjectNonce:a.nonce},nil
 }

@@ -141,14 +141,15 @@ func(s Store) copyForPublication(dest *os.Root,temp string,r origingrant.Record)
 }
 
 func verifyPublication(parent *os.Root,name string,r origingrant.Record)error{
+ return verifyPublicationBudget(parent,name,r,nil)
+}
+func verifyPublicationBudget(parent *os.Root,name string,r origingrant.Record,budget *observationBudget)error{
 	info,e:=checkPath(parent,name,false);if e!=nil{return e}
 	if !info.IsDir(){return ErrScope}
 	root,e:=parent.OpenRoot(name);if e!=nil{return e}
 	defer root.Close()
-	for _,meta:=range []struct{name string;data []byte}{
-		{"exitstatus",[]byte(strconv.Itoa(r.ExitStatus))},
-		{receiptName,receipt(r)},
-	}{
+	metadata:=publicationMetadata(r)
+ for _,meta:=range metadata{
 		info,e:=checkPath(root,meta.name,false)
 		if e!=nil{return e}
 		if !info.Mode().IsRegular()||info.Size()!=int64(len(meta.data)){return ErrConflict}
@@ -161,8 +162,8 @@ func verifyPublication(parent *os.Root,name string,r origingrant.Record)error{
 	if e!=nil{return e}
 	if !info.Mode().IsRegular(){return ErrConflict}
 	log,e:=root.Open("stdout.txt");if e!=nil{return e}
-	if e=errors.Join(verifyLog(log,r.Terminal),log.Close());e!=nil{return e}
-	m,e:=manifestRoot(root,r.Job,true)
+	if e=errors.Join(verifyLogReader(budget.reader(log),r.Terminal),log.Close());e!=nil{return e}
+	m,e:=manifestRootBudget(root,r.Job,true,budget)
 	if e!=nil||m!=r.Manifest{return errors.Join(ErrConflict,e)}
 	return nil
 }

@@ -94,18 +94,21 @@ type client struct {
 }
 
 func(c client) call(route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
+ return c.callContext(context.Background(),route,req,exit,evidence...)
+}
+func(c client) callContext(ctx context.Context,route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
 	var out origingrant.Reply
 	in:=origingrant.TerminalRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU,ExitStatus:exit}
 	if len(evidence)==1{in.Evidence=&evidence[0]}
 	body,e:=json.Marshal(in)
 	if e!=nil{return origingrant.Record{},e}
 	// Grant/query have a smaller strict wire schema without ExitStatus.
-	if route=="grant"||route=="query"{
+	if route=="grant"||route=="query"||route=="verify-publication"||route=="verify-pending-publication"{
 		body,e=json.Marshal(origingrant.ClaimRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU})
 		if e!=nil{return origingrant.Record{},e}
 	}
 	u:=url.URL{Scheme:c.scheme,Host:c.cfg.Origin,Path:"/gmag/v1/"+route}
-	r,e:=http.NewRequestWithContext(context.Background(),http.MethodPost,u.String(),bytes.NewReader(body))
+	r,e:=http.NewRequestWithContext(ctx,http.MethodPost,u.String(),bytes.NewReader(body))
 	if e!=nil{return origingrant.Record{},e}
 	r.Header.Set("Authorization","Bearer "+c.cfg.Credential)
 	r.Header.Set("Content-Type","application/json")
@@ -219,8 +222,16 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 			}
 		}
 	}()
-	if cfg.Contain{
-		result.Child,err=simprocess.RunContained(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
+	var containment *containmentIntent
+ if cfg.Contain{
+  result.Child,err=simprocess.RunContainedWithEvidence(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f,func(native simprocess.ContainmentIdentity)error{
+   snapshot:=m.ObserveRecovery()
+   intent,e:=newContainmentIntent(snapshot,token,peer,grant.Job,native)
+   if e!=nil{return e}
+   if e=writeContainment(cfg.SpoolDir,token.OperationID+".containment-start.json",intent);e!=nil{return e}
+   containment=&intent
+   return nil
+  })
 	}else{
 		result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
 	}
@@ -243,7 +254,14 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 			if logErr==nil{result.ReportPath=prefix+".report.json"}
 		}
 	}
-	if err=errors.Join(err,childErr,hbErr,closeErr,logErr,proxy.Err());err!=nil{return result,err}
+	// A failed transport/heartbeat can leave a retained token even though the
+ // kernel already proved an empty tree. Persist that historical fact before
+ // returning these errors. Never write it for an uncontained/failed child.
+ var containmentErr error
+ if cfg.Contain&&childErr==nil&&logErr==nil&&containment!=nil&&result.ReportPath!=""{
+  containmentErr=writeContainment(cfg.SpoolDir,token.OperationID+".containment-empty.json",containmentTerminal{Version:1,Intent:*containment,Terminal:evidence})
+ }
+ if err=errors.Join(err,childErr,hbErr,closeErr,logErr,containmentErr,proxy.Err());err!=nil{return result,err}
 	exit:=0
 	if result.Child.ExitCode!=0{exit=1}
 	if !evidence.Valid(exit){return result,errors.New("invalid measured terminal evidence")}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -35,6 +36,12 @@ func runManagedWorker(settings workerSettings, env []string, origins []protected
 	if e != nil {
 		return e
 	}
+	if *managedRecoveryInspect{
+  report,e:=prepared.InspectRecovery(func()error{return prepared.Verify(w,options,expected)})
+  if e!=nil{return e}
+  enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ")
+  return enc.Encode(report)
+ }
 	if *workerInitialize {
 		for _, path := range []string{w.Database, options.Marker} {
 			if _, e = os.Lstat(path); !os.IsNotExist(e) {
@@ -94,7 +101,7 @@ func runManagedWorker(settings workerSettings, env []string, origins []protected
 	if e != nil {
 		return e
 	}
-	control, e := controlhttp.New(rt.Manager(), w.AdminListen, w.AdminToken)
+	control, e := controlhttp.NewWithRecovery(rt.Manager(), w.AdminListen, w.AdminToken, settings.SpoolDir, origins)
 	if e != nil {
 		return e
 	}

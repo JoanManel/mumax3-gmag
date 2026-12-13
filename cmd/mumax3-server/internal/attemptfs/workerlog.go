@@ -34,6 +34,9 @@ func(s Store) openWorkerLog(op string)(*os.File,error){
 }
 
 func verifyLog(f *os.File,ev origingrant.TerminalEvidence)error{
+ return verifyLogReader(f,ev)
+}
+func verifyLogReader(f io.Reader,ev origingrant.TerminalEvidence)error{
  h:=sha256.New()
  n,e:=io.Copy(h,f)
  if e!=nil{return e}
