@@ -1,5 +1,7 @@
 # Independent external GPU permission — development slice
 
+Historical development evidence through PR #3. The subsequent PR #4 implements managed grant and explicit standalone/managed authority; see [local control conformance](local-control-conformance.md) and [development roadmap](development-roadmap.md). The earlier deny-only restrictions described here are not the current runtime's full capabilities. Physical acceptance and recovery gates remain open.
+
 Base: 0af79e85a63d54c92a5afeee315f824812953c39, stacked on PR #2. Source commit ffe2206261949e14b07f890b4665833cb6a015c8, draft PR #3.
 
 ## Admission state machine

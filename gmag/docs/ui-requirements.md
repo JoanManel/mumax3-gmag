@@ -1,0 +1,36 @@
+# Web interface requirements
+
+Status: operator-approved layout and authority requirements, 2026-12-13. Not an implemented UI or evidence of browser acceptance. Public UI labels are English.
+
+## Page structure
+
+Preserve the longitudinal layout of the upstream status page (cmd/mumax3-server/status.go). The compact upper part contains node/peer monitoring, Compute service, Running jobs and a queue summary. Upper monitoring sections may use responsive columns. The bottom section is User jobs: one column, full available width, in normal page flow, with no fixed-height scrolling pane or side-by-side user cards. This section grows as users keep their historical completed simulations in their directories. Each user's jobs remain grouped by directory with collapsible sections as in the original UI. Preserve the relative job names and links to existing output directories where authorized. Do not prune, move, hide permanently or delete old work in order to make the dashboard compact.
+
+Filters by name and state and preservation of expansion state across refreshes are proposed usability enhancements, not mandatory new backend behavior. Show running, queued, completed, failed and uncertain states based on actual evidence; the protected ledger and verified publication override legacy heuristic status. Long lists may use lazy rendering provided the complete history is accessible and no data are discarded. Keep queue/files available when all GPUs are disabled.
+
+## Compute service authority
+
+The controlled-worker modes share the same monitoring layout.
+
+| Operation | Standalone | Managed |
+| --- | --- | --- |
+| GPU identity, admission state, activity, certainty and drain | Read | Read |
+| GPU utilization, VRAM and temperature | Read, when actually available | Read, when actually available |
+| Enable/disable an individual GPU | Authenticated native control | Not offered; rejected server-side |
+| Drain all | Authenticated native control | Not offered; rejected server-side |
+| External grant/deny state | Not applicable | Read only |
+
+Use the existing control API with session/revision checks. Display mode from verified runtime state, never from a browser toggle. In managed mode remove allocation mutation controls rather than merely styling them as disabled. The backend manual mutation fence remains mandatory, including stale clients. No alternate permission path, automatic standalone fallback, kill or reset button. A local agent's temporary autonomy uses the same managed protocol, not the MuMax UI. Keep desired permission, activity, uncertainty and physical availability distinct; logical drain is not a physical handover certificate. If telemetry or communication evidence is unavailable, say unknown rather than invent a reading. Master connectivity is owned by GPUadmin; do not infer its status from a worker's last command.
+
+## Data and access boundaries
+
+The origin and worker may be separate processes of one executable. A unified presentation does not imply a shared mutable database or unrestricted origin file access. Define authenticated read-only origin queue projections, authorized result navigation and bounded pagination before exposing protected historical jobs. Do not expose private paths, credentials, staging artifacts or raw database content. Keep local worker control loopback-only unless an independently approved architecture changes that restriction. Use text-safe rendering for user-supplied paths and names. Do not make a dashboard request a new claim, change permissions or requeue a job.
+
+## Acceptance
+
+- Browser checks at narrow and wide viewport widths, with many users and thousands of retained completed jobs; bottom section remains a single full-width vertical column.
+- Expand/collapse, result links and status refresh preserve the native grouping; no lost or fabricated state.
+- Standalone enables/disables one GPU with no cancellation of accepted work; managed presents monitoring only and rejects direct manual HTTP mutation attempts.
+- Stale revisions, missing telemetry, unreachable origin and recovery-required states remain visible and conservative.
+- Authentication and scope checks, no secrets in URLs or browser storage, no access to protected staging or unrelated users' results.
+- No regression in origin queue, worker execution or distributed publication.
