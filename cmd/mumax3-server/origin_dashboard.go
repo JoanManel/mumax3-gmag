@@ -124,6 +124,7 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
  _,admin,ok:=p.authenticate(r)
  if !ok{http.Error(w,"unauthorized",401);return}
  if !admin{http.Error(w,"administrator required",403);return}
+ if r.URL.Path=="/gmag/v1/dashboard-results"||r.URL.Path=="/gmag/v1/dashboard-download"{p.serveResults(w,r);return}
  var in historyRequest
  if e:=decodeOne(http.MaxBytesReader(w,r.Body,4096),&in);e!=nil||in.Limit<1||in.Limit>historyPageLimit||len(in.After)>1024{http.Error(w,"invalid history request",400);return}
  if in.After!=""{if _,e:=origingrant.PathKey(in.After);e!=nil{http.Error(w,"invalid history cursor",400);return}}

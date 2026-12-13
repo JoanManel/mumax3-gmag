@@ -7,7 +7,7 @@ function clear(){
  for(const [name,g] of groups){if(g.details.open)opened.add(name);else opened.delete(name);}
  groups.clear();seen.clear();el("users").replaceChildren();next="";loaded=0;el("progress").textContent="";el("counts").textContent="Not connected.";el("more").hidden=true;
 }
-function cell(row,tag,text){const c=document.createElement(tag);c.textContent=text;row.append(c);}
+function cell(row,tag,text){const c=document.createElement(tag);c.textContent=text;row.append(c);return c;}
 function append(job){
  if(seen.has(job.Job))return;
  seen.add(job.Job);
@@ -22,6 +22,17 @@ function append(job){
  const tr=document.createElement("tr");
  for(const value of [job.Job,job.State,job.InputPresent?"Present":"Not observed",job.OutputPresent?"Present":"Not observed",job.DurationNS])cell(tr,"td",value);
  g.body.append(tr);loaded++;
+ if(job.OutputPresent&&["completed","failed","output_unverified"].includes(job.State)){
+  const button=document.createElement("button");button.textContent="Browse results";
+  tr.children[3].append(button);
+  let panel=null;
+  button.onclick=()=>{
+   if(panel){panel.remove();panel=null;button.textContent="Browse results";return;}
+   panel=document.createElement("tr");const td=cell(panel,"td","");td.colSpan=5;
+   tr.after(panel);button.textContent="Close results";
+   browse(job.Job,td,"","");
+  };
+ }
 }
 async function load(reset){
  if(!token||busy)return;
@@ -45,3 +56,52 @@ el("connect").onclick=()=>{generation++;token=el("token").value;el("token").valu
 el("disconnect").onclick=()=>{generation++;token="";el("token").value="";clear();opened.clear();el("refresh").disabled=true;msg("Disconnected.");};
 el("refresh").onclick=()=>load(true);
 el("more").onclick=()=>load(false);
+
+async function resultRequest(route,body){
+ return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});
+}
+async function browse(job,container,dir,after){
+ if(!token||!container.isConnected)return;
+ const current=generation;
+ container.replaceChildren();
+ const label=document.createElement("p");label.textContent="Loading results…";container.append(label);
+ try{
+  const res=await resultRequest("results",{Job:job,Directory:dir,After:after,Limit:100});
+  if(!res.ok)throw Error("Results unavailable ("+res.status+").");
+  const data=await res.json();
+  if(current!==generation||!container.isConnected)return;
+  if(data.Protocol!=="gmag-mumax-origin-results/1"||data.Job!==job||data.Directory!==dir)throw Error("Unexpected result response.");
+  label.textContent=job+" / "+(dir||".")+" · "+(data.Evidence==="unverified_legacy_output"?"Unverified historical output":"Completion metadata matches; result bytes not reverified");
+  if(dir||after){
+   const b=document.createElement("button");b.textContent=after?"First page":"Parent directory";
+   b.onclick=()=>browse(job,container,after?dir:dir.split("/").slice(0,-1).join("/"),"");container.append(b);
+  }
+  for(const entry of data.Entries){
+   const line=document.createElement("div"),button=document.createElement("button");
+   const name=dir?dir+"/"+entry.Name:entry.Name;
+   button.textContent=entry.Directory?"Open "+entry.Name:"Download "+entry.Name+" ("+entry.Bytes+" bytes)";
+   button.disabled=!entry.Directory&&entry.Bytes>data.DownloadLimit;
+   button.onclick=()=>entry.Directory?browse(job,container,name,""):downloadResult(job,name,button,data.DownloadLimit);
+   line.append(button);
+   if(button.disabled){const note=document.createElement("span");note.textContent=" — use authorized local storage access for large files";line.append(note);}
+   container.append(line);
+  }
+  if(data.Next){const b=document.createElement("button");b.textContent="Next files";b.onclick=()=>browse(job,container,dir,data.Next);container.append(b);}
+ }catch(e){if(current===generation&&container.isConnected)label.textContent=e.message;}
+}
+async function downloadResult(job,file,button,limit){
+ const current=generation;button.disabled=true;
+ try{
+  const res=await resultRequest("download",{Job:job,File:file});
+  if(!res.ok)throw Error("Download unavailable ("+res.status+").");
+  const size=Number(res.headers.get("Content-Length"));
+  if(!Number.isSafeInteger(size)||size<0||size>limit)throw Error("Invalid download size.");
+  const blob=await res.blob();
+  if(blob.size!==size)throw Error("Incomplete download.");
+  if(current!==generation||!button.isConnected)return;
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=file.split("/").pop();document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+ }catch(e){if(current===generation)msg(e.message);}
+ finally{button.disabled=false;}
+}

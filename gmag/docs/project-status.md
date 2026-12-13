@@ -341,3 +341,6 @@ S3b checkpoint f149f466b1e5ef53e2dbe9f65fcf810c4e68f57e passed CI 49164498465; S
 
 ## U2a protected history candidate
 U1 checkpoint 240e81b94abb5986fb70cc5a852a8880e9caea09 passed CI 49165498743. Adds administrator-only paginated read projection and origin dashboard, no scheduler or allocation mutation; historical results and orphan outputs distinguished. U2b authorized result navigation, U3 browser tests pending. No GPUadmin change.
+
+## U2b result navigation candidate
+U2a checkpoint f150e7ab1419a7933f8c1a77684d2b3332c7709a passed CI 49167003248. Adds authenticated job-scoped final output listing and attachment download, completed metadata matching and explicit unverified historical output. 64 MiB browser cap; no full-tree verification or new authority. U3 browser acceptance pending.

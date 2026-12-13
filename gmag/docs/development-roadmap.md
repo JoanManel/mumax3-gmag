@@ -53,3 +53,5 @@ S4 candidate: actual upstream format decoding through protected transport, repro
 Phase 4 U1: mode-aware worker dashboard and single-column legacy user history. U2: protected origin queue and result navigation. U3: real browser and scale acceptance. See ui-requirements.md.
 
 U2a: protected origin administrator history projection and single-column history page. U2b: authorized result access; U3: real browser acceptance. See ui-requirements.md.
+
+U2b candidate: authenticated read-only job-scoped result navigation; 64 MiB browser download limit, large files via authorized storage. U3 browser acceptance remains. No GPUadmin change.
