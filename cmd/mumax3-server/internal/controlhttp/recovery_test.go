@@ -1,0 +1,55 @@
+package controlhttp
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+	"github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
+)
+
+func TestRecoveryEndpointReadOnlyAndDirtyRestart(t *testing.T) {
+	dir:=t.TempDir()
+	path:=filepath.Join(dir,"worker.db")
+	ids:=[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}}
+	m,e:=gpucontrol.Initialize(path,ids);if e!=nil{t.Fatal(e)}
+	if e=m.SetEnabled("GPU-a",true);e!=nil{t.Fatal(e)}
+	tok,e:=m.BeginClaim("GPU-a","private malformed peer");if e!=nil{t.Fatal(e)}
+	if e=m.ResolveClaim(tok,gpucontrol.Ambiguous,"");e!=nil{t.Fatal(e)}
+	if e=m.Close();e!=nil{t.Fatal(e)}
+	m,e=gpucontrol.Open(path,ids);if e!=nil{t.Fatal(e)}
+	defer m.Close()
+	secret:=strings.Repeat("a",64)
+	addr:="127.0.0.1:12345"
+	h,e:=NewWithRecovery(m,addr,secret,dir,nil);if e!=nil{t.Fatal(e)}
+	call:=func(method,path,token,host,origin string,want int)[]byte{
+		t.Helper()
+		req:=httptest.NewRequest(method,"http://"+addr+path,nil)
+		if host!=""{req.Host=host}
+		if origin!=""{req.Header.Set("Origin",origin)}
+		if token!=""{req.Header.Set("Authorization","Bearer "+token)}
+		w:=httptest.NewRecorder();h.ServeHTTP(w,req)
+		if w.Code!=want{t.Fatal(w.Code,want,w.Body.String())}
+		if w.Header().Get("Cache-Control")!="no-store"||strings.Contains(w.Body.String(),secret)||strings.Contains(w.Body.String(),"private malformed"){t.Fatal("unsafe diagnostic response")}
+		return w.Body.Bytes()
+	}
+	const route="/control/v1/recovery"
+	before:=m.ObserveRecovery()
+	db,e:=os.ReadFile(path);if e!=nil{t.Fatal(e)}
+	call("GET",route,"","","",401)
+	call("GET",route,secret,"evil.example","",403)
+	call("GET",route,secret,"","http://evil.example",403)
+	call("GET",route+"?gpu=other",secret,"","",400)
+	call("POST",route,secret,"","",405)
+	var v protectedworker.RecoveryReport
+	if e=json.Unmarshal(call("GET",route,secret,"","",200),&v);e!=nil{t.Fatal(e)}
+	if !v.Devices[0].Uncertain||v.Devices[0].OperationID!=tok.OperationID||v.ProcessEvidence!="not_checked"{t.Fatal(v)}
+	if !reflect.DeepEqual(before,m.ObserveRecovery()){t.Fatal("diagnostic endpoint mutated manager")}
+	after,e:=os.ReadFile(path);if e!=nil||string(db)!=string(after){t.Fatal("diagnostic endpoint changed database",e)}
+	if _,e=m.BeginClaim("GPU-a","peer");e==nil{t.Fatal("diagnostic released uncertain GPU")}
+}

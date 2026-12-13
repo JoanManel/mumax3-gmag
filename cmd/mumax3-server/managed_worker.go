@@ -94,7 +94,7 @@ func runManagedWorker(settings workerSettings, env []string, origins []protected
 	if e != nil {
 		return e
 	}
-	control, e := controlhttp.New(rt.Manager(), w.AdminListen, w.AdminToken)
+	control, e := controlhttp.NewWithRecovery(rt.Manager(), w.AdminListen, w.AdminToken, settings.SpoolDir, origins)
 	if e != nil {
 		return e
 	}

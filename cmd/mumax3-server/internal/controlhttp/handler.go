@@ -16,6 +16,7 @@ import (
  "sync"
 
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+ "github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
 )
 
 //go:embed index.html
@@ -43,6 +44,7 @@ type Handler struct {
  manager *gpucontrol.DurableManager
  address,token,session string
  stopping bool
+ recovery *protectedworker.RecoveryInspector
 }
 func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
  host,port,e:=net.SplitHostPort(address)
@@ -52,6 +54,14 @@ func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
  var session [16]byte
  if _,e=rand.Read(session[:]);e!=nil{return nil,e}
  return &Handler{manager:m,address:address,token:token,session:hex.EncodeToString(session[:])},nil
+}
+
+// NewWithRecovery uses the same local authorization boundary as native
+// status. The inspector is immutable and does not change allocation state.
+func NewWithRecovery(m *gpucontrol.DurableManager,address,token,spool string,origins []protectedworker.Config)(*Handler,error){
+ h,e:=New(m,address,token);if e!=nil{return nil,e}
+ h.recovery=protectedworker.NewRecoveryInspector(m,spool,origins)
+ return h,nil
 }
 
 func(h *Handler) view()View{
@@ -79,11 +89,19 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
   if r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,page)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,script)}
   return
- case "/control/v1/status","/control/v1/permission","/control/v1/drain-all":
+ case "/control/v1/status","/control/v1/permission","/control/v1/drain-all","/control/v1/recovery":
  default:http.NotFound(w,r);return
  }
  auth:=r.Header.Get("Authorization")
  if !strings.HasPrefix(auth,"Bearer ")||subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth,"Bearer ")),[]byte(h.token))!=1{http.Error(w,"unauthorized",401);return}
+ // No handler or manager lock spans the filesystem metadata inspection.
+ if r.URL.Path=="/control/v1/recovery"{
+  if r.Method!="GET"{http.Error(w,"GET required",405);return}
+  if h.recovery==nil{http.Error(w,"recovery diagnostics unavailable",503);return}
+  w.Header().Set("Content-Type","application/json")
+  _=json.NewEncoder(w).Encode(h.recovery.Inspect())
+  return
+ }
  h.mu.Lock();defer h.mu.Unlock()
  if r.URL.Path=="/control/v1/status"{
   if r.Method!="GET"{http.Error(w,"GET required",405);return}

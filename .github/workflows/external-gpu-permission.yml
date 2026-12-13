@@ -1,7 +1,7 @@
 name: External GPU permission validation
 'on':
   push:
-    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1, gmag/external-server-config]
+    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1, gmag/external-server-config, gmag/recovery-diagnostics]
 permissions:
   contents: read
 jobs:

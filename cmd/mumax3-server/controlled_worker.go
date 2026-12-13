@@ -128,7 +128,7 @@ func runControlledWorker()error{
  m,e:=gpucontrol.Open(settings.Database,inventory);if e!=nil{return e}
  defer m.Close()
  loop,e:=workerloop.New(m,bindings,origins,poll);if e!=nil{return e}
- control,e:=controlhttp.New(m,settings.Listen,settings.AdminToken);if e!=nil{return e}
+ control,e:=controlhttp.NewWithRecovery(m,settings.Listen,settings.AdminToken,settings.SpoolDir,origins);if e!=nil{return e}
  listener,e:=net.Listen("tcp",settings.Listen);if e!=nil{return e}
  defer listener.Close()
  server:=&http.Server{Handler:control,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
