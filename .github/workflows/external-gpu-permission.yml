@@ -60,32 +60,7 @@ jobs:
           go test -mod=readonly -c -o "$RUNNER_TEMP/server.test" ./cmd/mumax3-server
           sudo mkdir "$cg"
           trap 'sudo rmdir "$cg"' EXIT
-          sudo env GMAG_CGROUP_TEST_ROOT="$cg" GMAG_SERVER_BIN="$RUNNER_TEMP/server.exe" GMAG_MOCK_BIN="$RUNNER_TEMP/mock.exe" "$RUNNER_TEMP/server.test" -test.v -test.run '^TestHostedTLSOriginWorker
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          CGO_ENABLED: '1'
-        run: go test -mod=readonly -race -count=5 -timeout=180s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/continuity
-      - name: Package verified Linux synthetic integration inputs
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          bundle="$RUNNER_TEMP/managed-test-bundle"
-          mkdir -m 700 "$bundle"
-          install -m 700 "$RUNNER_TEMP/server.exe" "$bundle/mumax3-server"
-          install -m 600 gmag/tests/managed-process/test_managed_process.py "$bundle/test_managed_process.py"
-          printf '%s\n' "$GITHUB_SHA" > "$bundle/COMMIT"
-          (cd "$bundle" && sha256sum mumax3-server test_managed_process.py COMMIT > SHA256SUMS && sha256sum -c SHA256SUMS)
-      - name: Upload synthetic Linux test bundle
-        if: runner.os == 'Linux'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: managed-test-linux-${{ github.sha }}
-          path: ${{ runner.temp }}/managed-test-bundle/
-          if-no-files-found: error
-          retention-days: 7
- -test.timeout=120s
+          sudo env GMAG_CGROUP_TEST_ROOT="$cg" GMAG_SERVER_BIN="$RUNNER_TEMP/server.exe" GMAG_MOCK_BIN="$RUNNER_TEMP/mock.exe" "$RUNNER_TEMP/server.test" -test.v -test.run '^TestHostedTLSOriginWorker$' -test.timeout=120s
       - name: Linux admission race detector
         if: runner.os == 'Linux'
         shell: bash
