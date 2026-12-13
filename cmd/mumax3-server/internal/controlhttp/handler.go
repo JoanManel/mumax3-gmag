@@ -31,6 +31,7 @@ type View struct {
  Session string
  Revision string
  Stopping bool
+ ManualReadOnly bool
  GPUs []Device
 }
 type Command struct {
@@ -55,13 +56,14 @@ func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
 
 func(h *Handler) view()View{
  revision,states:=h.manager.View()
- v:=View{Session:h.session,Revision:strconv.FormatInt(revision,10),Stopping:h.stopping,GPUs:[]Device{}}
+ v:=View{Session:h.session,Revision:strconv.FormatInt(revision,10),Stopping:h.stopping,ManualReadOnly:h.manager.ManualReadOnly(),GPUs:[]Device{}}
  for _,s:=range states{v.GPUs=append(v.GPUs,Device{s,s.Eligible()&&!h.stopping,s.Drained()})}
  return v
 }
 func(h *Handler) Stop()error{
  h.mu.Lock();defer h.mu.Unlock()
  h.stopping=true
+ if h.manager.ManualReadOnly(){return h.manager.Quiesce()}
  return h.manager.DrainAll()
 }
 
@@ -87,6 +89,7 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
  }else{
   if r.Method!="POST"{http.Error(w,"POST required",405);return}
+  if h.manager.ManualReadOnly(){http.Error(w,"managed allocation is read-only",403);return}
   if h.stopping{http.Error(w,"worker stopping",503);return}
   var c Command
   d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,8192));d.DisallowUnknownFields()
