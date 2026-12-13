@@ -59,3 +59,13 @@ func TestRecoveryProcessWithoutTerminalReport(t *testing.T){
  if got=observe();got.Result!="intent_unverified"||got.ContainmentStart!="identity_mismatch"{t.Fatal(got)}
  if _,e=m.BeginClaim(tok.UUID,"new");e==nil{t.Fatal("observation released GPU")}
 }
+
+func TestNamedJobEvidenceShapePreservesOldRecords(t *testing.T){
+ old:=simprocess.ContainmentIdentity{Kind:"windows-job-object-lifetime"}
+ b,e:=json.Marshal(old);if e!=nil{t.Fatal(e)}
+ if strings.Contains(string(b),"ObjectNonce")||!validNative(old){t.Fatal(string(b))}
+ fresh:=simprocess.ContainmentIdentity{Kind:"windows-named-job-v1",ObjectNonce:strings.Repeat("b",32)}
+ if !validNative(fresh){t.Fatal("named identity rejected")}
+ fresh.ObjectNonce="bad"
+ if validNative(fresh){t.Fatal("invalid nonce accepted")}
+}
