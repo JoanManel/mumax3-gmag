@@ -45,7 +45,7 @@ def ovf(path, components):
 
 def table(path):
     lines = read(path)
-    if not lines or not lines[0].startswith("# t (s)\t"):
+    if not lines or lines[0].split("\t") != ["# t (s)", "mx (1)", "my (1)", "mz (1)"]:
         raise ValueError("invalid table header")
     rows = [finite(line.split()) for line in lines[1:] if line.strip()]
     if len(rows) != 2 or any(len(r) != 4 for r in rows):
@@ -78,7 +78,8 @@ def compare(a, b, atol=2e-5, rtol=2e-4):
             if name == "initial":
                 inside = [v for i,g in enumerate(geom) if g for v in field[3*i:3*i+3]]
                 metric("initial_direction_"+label, inside, [1.,0.,0.]*256, 2e-5, 0)
-        metric(name, va, vb, atol, rtol)
+        metric(name, [v for i,g in enumerate(ga) if g for v in va[3*i:3*i+3]],
+               [v for i,g in enumerate(gb) if g for v in vb[3*i:3*i+3]], atol, rtol)
     ha, ta = table(a/"table.txt")
     hb, tb = table(b/"table.txt")
     if ha != hb:

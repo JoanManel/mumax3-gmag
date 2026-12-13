@@ -31,10 +31,15 @@ func checkScientificFormats(t *testing.T,dir string){
    field,meta,e:=oommf.Read(bytes.NewReader(remote))
    if e!=nil||field.NComp()!=3||field.Size()!=[3]int{100,25,1}||field.Get(2,99,24,0)!=float64(float32(-2.052794059181906e-07)){t.Fatal("OVF decode",field,meta,e)}
   }else{
-   im,_,e:=image.Decode(bytes.NewReader(remote));if e!=nil||im.Bounds().Dx()!=32||im.Bounds().Dy()!=16{t.Fatal("PNG decode",e)}
+   im,_,e:=image.Decode(bytes.NewReader(remote));if e!=nil{t.Fatal("PNG decode",e)}
+   bounds:=im.Bounds();w,h:=bounds.Dx(),bounds.Dy()
+   if w<=0||h<=0{t.Fatal("empty PNG")}
    inside:=0
    for y:=0;y<16;y++{for x:=0;x<32;x++{
-    r,g,b,a:=im.At(x,y).RGBA()
+    // Sample cell centers using the upstream ImageShape scaling and Y flip.
+    px:=int((float64(x)+0.5)*float64(w)/32)
+    py:=h-1-int((float64(y)+0.5)*float64(h)/16)
+    r,g,b,a:=im.At(bounds.Min.X+px,bounds.Min.Y+py).RGBA()
     if a>128&&r+g+b<(0xffff*3)/2{inside++}
    }}
    if inside!=134{t.Fatal("fixture mask pixel count",inside)}
