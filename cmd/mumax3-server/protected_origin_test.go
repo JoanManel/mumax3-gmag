@@ -55,7 +55,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	if e!=nil{t.Fatal(e)}
 	if e=os.WriteFile(credentials,raw,0600);e!=nil{t.Fatal(e)}
 	args:=func(port,dbPath string,init bool)[]string{
-		a:=[]string{"-listen-only","-l","127.0.0.1:"+port,"-scan","127.0.0.1","-ports",port,"-protected-origin",dbPath,"-protected-origin-credentials",credentials,"-exec",mock}
+		a:=[]string{"-listen-only","-l","127.0.0.1:"+port,"-scan","127.0.0.1","-ports",port,"-protected-origin",dbPath,"-protected-origin-credentials",credentials,"-exec",mock,"-protected-origin-io-timeout","5s","-protected-origin-bulk-timeout","30s"}
 		if init{a=append(a,"-protected-origin-init")}
 		return a
 	}
@@ -192,6 +192,28 @@ func TestHostedProtectedOrigin(t *testing.T){
 	fileCall(testWorker,req(4),"read","user/nested/c.out/../../a.mx3",403)
 	fileCall(testWorker,req(4),"read","user/nested/c.out/../c.mx3",403)
 	fileCall(testWorker,req(1),"read","user/nested/a.mx3",409)
+ // Hold a real origin write open after it has acquired the attempt lock.
+ // A heartbeat must complete before we send the remainder of the body.
+ const bulkBytes=20*1024*1024
+ bulkPath:=filepath.Join(stage,"large.ovf")
+ conn,e:=net.DialTimeout("tcp",addr,5*time.Second);if e!=nil{t.Fatal(e)}
+ defer conn.Close()
+ if e=conn.SetDeadline(time.Now().Add(20*time.Second));e!=nil{t.Fatal(e)}
+ bulkQuery:=url.Values{"action":{"put"},"path":{"user/nested/c.out/large.ovf"}}.Encode()
+ if _,e=fmt.Fprintf(conn,"POST %s?%s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\n%s: %s\r\n%s: %s\r\n%s: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",attemptfs.Route,bulkQuery,addr,testWorker,attemptfs.OriginHeader,id,attemptfs.OperationHeader,req(4).OperationID,attemptfs.GPUHeader,fixtureGPU,bulkBytes);e!=nil{t.Fatal(e)}
+ chunk:=bytes.Repeat([]byte{0x5a},64*1024)
+ if _,e=conn.Write(chunk);e!=nil{t.Fatal(e)}
+ eventually(t,"bulk file opened",5*time.Second,func()bool{fi,e:=os.Stat(bulkPath);return e==nil&&fi.Size()>0})
+ pulse:=call("POST","/gmag/v1/heartbeat",testWorker,req(4),200)
+ if pulse.Record==nil||pulse.Record.State!=origingrant.Active{t.Fatal(pulse)}
+ for sent:=len(chunk);sent<bulkBytes;sent+=len(chunk){
+  if n,e:=conn.Write(chunk);e!=nil||n!=len(chunk){t.Fatal(n,e)}
+ }
+ bulkReply,e:=http.ReadResponse(bufio.NewReader(conn),&http.Request{Method:"POST"})
+ if e!=nil{t.Fatal(e)}
+ _,e=io.Copy(io.Discard,bulkReply.Body);bulkReply.Body.Close();conn.Close()
+ if e!=nil||bulkReply.StatusCode!=200{t.Fatal(bulkReply.StatusCode,e)}
+
 	beat:=call("POST","/gmag/v1/heartbeat",testWorker,req(4),200)
 	if beat.Record==nil||beat.Record.HeartbeatNS<=0||beat.Record.State!=origingrant.Active{t.Fatal(beat)}
 	call("POST","/gmag/v1/heartbeat",testOther,req(4),409)
@@ -213,7 +235,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	sealReq:=terminalRequest{OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,ExitStatus:&exit,Evidence:&evidence}
 	call("POST","/gmag/v1/seal",testOther,sealReq,409)
 	sealed:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
-	if sealed.Record==nil||sealed.Record.State!=origingrant.Sealed||sealed.Record.ExitStatus!=0||sealed.Record.Manifest.Files!=3||sealed.Record.Manifest.Bytes<=10||len(sealed.Record.Manifest.SHA256)!=64{t.Fatal(sealed)}
+	if sealed.Record==nil||sealed.Record.State!=origingrant.Sealed||sealed.Record.ExitStatus!=0||sealed.Record.Manifest.Files!=4||sealed.Record.Manifest.Bytes<=10||len(sealed.Record.Manifest.SHA256)!=64{t.Fatal(sealed)}
 	replaySeal:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
 	if replaySeal.Record==nil||*replaySeal.Record!=*sealed.Record{t.Fatal(replaySeal)}
 	exit=1
@@ -260,6 +282,11 @@ func TestHostedProtectedOrigin(t *testing.T){
  call("POST","/gmag/v1/verify-publication",testWorker,req(4),503)
  if e=os.WriteFile(provenancePath,provenanceBytes,0600);e!=nil{t.Fatal(e)}
  call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
+ large,e:=os.Open(filepath.Join(finalOut,"large.ovf"));if e!=nil{t.Fatal(e)}
+ gotHash,wantHash:=sha256.New(),sha256.New()
+ n,e:=io.Copy(gotHash,large);large.Close()
+ for sent:=0;sent<bulkBytes;sent+=len(chunk){wantHash.Write(chunk)}
+ if e!=nil||n!=bulkBytes||!bytes.Equal(gotHash.Sum(nil),wantHash.Sum(nil)){t.Fatal("bulk publication mismatch",n,e)}
  file:=filepath.Join(finalOut,"table.txt")
  original,readErr:=os.ReadFile(file);if readErr!=nil{t.Fatal(readErr)}
  if e=os.WriteFile(file,[]byte("tampered"),0600);e!=nil{t.Fatal(e)}
