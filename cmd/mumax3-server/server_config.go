@@ -186,6 +186,17 @@ func readOriginConfig(path string) (map[string]string, error) {
 // Changing process cwd here preserves the upstream relative HTTP/job paths
 // and keeps protected ledger, publication and native queue on the same root.
 func configureOriginStartup() error {
+	// Distinguish an absent option from an explicitly empty path. A typo or
+	// empty service variable must never open the historical default queue.
+	var emptyPath bool
+	flag.Visit(func(f *flag.Flag) {
+		if (f.Name == "server-config" || f.Name == "jobs-root") && f.Value.String() == "" {
+			emptyPath = true
+		}
+	})
+	if emptyPath {
+		return errors.New("explicit server configuration and jobs-root paths cannot be empty")
+	}
 	if *serverConfig != "" {
 		var conflict bool
 		flag.Visit(func(f *flag.Flag) {
