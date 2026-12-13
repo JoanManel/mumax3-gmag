@@ -326,3 +326,6 @@ R5 checkpoint 6b20b85e158c2c54bde317cab5c61bfd714e13b9 passed CI 49159895871. Ne
 
 ## S2 provenance candidate
 S1 checkpoint cc46c2724dc9ad370a62287c79e7bf5313d6daa4 passed native CI 49161278979. S2 verifies frozen inputs before sealing and includes origin-owned provenance in the existing output manifest; no schema, receipt encoding, engine or GPUadmin change. Old publications retain their original manifest. Candidate validation required.
+
+## S3a separate bulk budgets candidate
+S2 checkpoint a0f5f25b15033d7282415db6c673eb6d8d362c2c passed native CI 49161937440. Optional BulkTimeout on worker and protected origin separates long transfers and seal/publication from ordinary requests. Heartbeats no longer queue behind attempt file locks; ledger still requires active state. No permission/engine/schema change. Native candidate validation required. Large explicit recovery verification remains S3b.

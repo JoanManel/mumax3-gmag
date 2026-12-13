@@ -27,6 +27,7 @@ type EffectiveWorker struct {
 	UUIDs, Environment                                                    []string
 	Origins                                                               []EffectiveOrigin
 	ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval         time.Duration
+ BulkTimeout time.Duration
 }
 type EffectiveOrigin struct {
 	Address, OriginID, Worker, Credential string
@@ -168,7 +169,7 @@ func nativeEligibility(o CoordinationOptions, inventory []Identity) ([]string, e
 }
 
 func effectiveFingerprint(w EffectiveWorker, o CoordinationOptions, inventory []Identity, token string) (string, error) {
-	if !loopbackAddress(w.AdminListen) || !loopbackAddress(o.Listen) || o.MaxBodyBytes <= 0 || o.MaxIdentifierBytes <= 0 || w.ProbeTimeout <= 0 || w.RequestTimeout <= 0 || w.HeartbeatInterval <= 0 || w.PollInterval < time.Second || len(w.Origins) == 0 || len(w.UUIDs) != len(inventory) || len(inventory) == 0 {
+	if !loopbackAddress(w.AdminListen) || !loopbackAddress(o.Listen) || o.MaxBodyBytes <= 0 || o.MaxIdentifierBytes <= 0 || w.ProbeTimeout <= 0 || w.RequestTimeout <= 0 || w.BulkTimeout < 0 || (w.BulkTimeout != 0 && w.BulkTimeout < w.RequestTimeout) || w.HeartbeatInterval <= 0 || w.PollInterval < time.Second || len(w.Origins) == 0 || len(w.UUIDs) != len(inventory) || len(inventory) == 0 {
 		return "", ErrIdentity
 	}
 	_, ap, _ := net.SplitHostPort(w.AdminListen)
@@ -262,7 +263,10 @@ func effectiveFingerprint(w EffectiveWorker, o CoordinationOptions, inventory []
 	if native != nil {
 		initialNative = native
 	}
-	raw, e := json.Marshal([]any{"gmag-mumax-effective-worker/1", runtime.GOOS, runtime.GOARCH, db, marker, filepath.Clean(o.CredentialFile), probe, exe, dirs, w.UUIDs, origins, hashBytes(envRaw), w.AdminListen, admin, o.Listen, o.MaxBodyBytes, o.MaxIdentifierBytes, int64(w.ProbeTimeout), int64(w.RequestTimeout), int64(w.HeartbeatInterval), int64(w.PollInterval), true, initialNative})
+	descriptor := []any{"gmag-mumax-effective-worker/1", runtime.GOOS, runtime.GOARCH, db, marker, filepath.Clean(o.CredentialFile), probe, exe, dirs, w.UUIDs, origins, hashBytes(envRaw), w.AdminListen, admin, o.Listen, o.MaxBodyBytes, o.MaxIdentifierBytes, int64(w.ProbeTimeout), int64(w.RequestTimeout), int64(w.HeartbeatInterval), int64(w.PollInterval), true, initialNative}
+ // Preserve old enrollment when the effective timeout is unchanged.
+ if w.BulkTimeout!=0&&w.BulkTimeout!=w.RequestTimeout{descriptor=append(descriptor,[]any{"bulk-timeout",int64(w.BulkTimeout)})}
+ raw,e:=json.Marshal(descriptor)
 	if e != nil {
 		return "", ErrIdentity
 	}

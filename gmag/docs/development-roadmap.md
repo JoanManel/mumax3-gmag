@@ -43,3 +43,5 @@ Phase 2 candidate implementation is stacked in PR #6. R5 covers detached evidenc
 Phase 3 S1: explicit per-job auxiliary dependencies and private frozen input snapshot, see [scientific inputs](scientific-inputs.md). No engine change; publication provenance and real engine/large-output acceptance remain open.
 
 Phase 3 S2 candidate: publication-bound input inventory through the existing output manifest and receipt. Historical publications remain unchanged; no full scientific reproducibility claim. See scientific-inputs.md.
+
+Phase 3 S3a: optional separate authenticated bulk request budget and independent ledger heartbeat; S3b large-output recovery verification and stress validation remain open. See [large results](scientific-large-results.md).

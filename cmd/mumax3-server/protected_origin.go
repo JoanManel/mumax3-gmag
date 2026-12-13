@@ -32,6 +32,7 @@ import (
 var (
 	protectedCert = flag.String("protected-origin-cert","","External TLS certificate chain PEM")
 	protectedKey = flag.String("protected-origin-key","","External TLS private key PEM")
+	protectedBulkTimeout = flag.Duration("protected-origin-bulk-timeout",0,"Optional longer authenticated file/seal/publication I/O deadline")
 	protectedIOTimeout = flag.Duration("protected-origin-io-timeout",30*time.Second,"Protected origin HTTP request I/O deadline")
 	protectedDB = flag.String("protected-origin", "", "Experimental loopback-only protected origin database (absolute path)")
 	protectedInit = flag.Bool("protected-origin-init", false, "Explicitly initialize a fresh protected root; requires verified legacy quiescence")
@@ -55,6 +56,7 @@ type protectedOrigin struct {
 	files attemptfs.Store
 	fileLocks sync.Map // operation ID -> *sync.Mutex
  observation sync.Mutex // at most one explicit re-verification per origin
+ bulkTimeout time.Duration
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -219,7 +221,15 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
 	worker,admin,ok:=p.authenticate(r)
 	if !ok{http.Error(w,"unauthorized",401);return}
-	if r.URL.Path==attemptfs.Route||r.URL.Path=="/gmag/v1/worker-log"{
+ // Extend only authenticated worker data routes, never headers, grants,
+ // heartbeat, status or recovery observation. HTTP/1.1 native deadlines.
+ if !admin&&p.bulkTimeout>0&&isBulkOriginRoute(r.URL.Path){
+  ctl:=http.NewResponseController(w)
+  deadline:=time.Now().Add(p.bulkTimeout)
+  if e:=ctl.SetReadDeadline(deadline);e!=nil{http.Error(w,"bulk deadline unavailable",503);return}
+  if e:=ctl.SetWriteDeadline(deadline);e!=nil{http.Error(w,"bulk deadline unavailable",503);return}
+ }
+ if r.URL.Path==attemptfs.Route||r.URL.Path=="/gmag/v1/worker-log"{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveFile(w,r,worker);return
 	}
@@ -274,10 +284,16 @@ func(p *protectedOrigin) replyError(w http.ResponseWriter,e error){
 	http.Error(w,"origin unavailable",503)
 }
 
+func isBulkOriginRoute(route string)bool{
+ switch route{case attemptfs.Route,"/gmag/v1/worker-log","/gmag/v1/seal","/gmag/v1/publish":return true}
+ return false
+}
+
 func runProtected(root string)error{
  host,port,e:=net.SplitHostPort(thisAddr)
  ip:=net.ParseIP(host)
  if e!=nil||ip==nil||ip.IsUnspecified()||port=="0"||!*flag_listenOnly||*protectedIOTimeout<=0{return errors.New("protected origin requires explicit IP -listen-only and positive I/O deadline")}
+ if *protectedBulkTimeout<0||(*protectedBulkTimeout!=0&&*protectedBulkTimeout<*protectedIOTimeout){return errors.New("bulk deadline must be at least I/O deadline")}
  tlsEnabled:=*protectedCert!=""||*protectedKey!=""
  if !tlsEnabled&&!ip.IsLoopback(){return errors.New("protected origin TLS required outside loopback")}
  var tlsConfig *tls.Config
@@ -295,6 +311,7 @@ func runProtected(root string)error{
  if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
  p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
  defer p.ledger.Close()
+ p.bulkTimeout=*protectedBulkTimeout
  server:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:*protectedIOTimeout,WriteTimeout:*protectedIOTimeout,IdleTimeout:30*time.Second,TLSConfig:tlsConfig,TLSNextProto:map[string]func(*http.Server,*tls.Conn,http.Handler){}}
  fmt.Println("protected origin listening",thisAddr,"TLS",tlsEnabled)
  if tlsEnabled{return server.ListenAndServeTLS("","")}
@@ -353,6 +370,14 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 		http.Error(w,"invalid exit report",400);return
 	}
 	req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
+ // Heartbeat only updates an active ledger row transactionally. It does
+ // not touch staging and must not wait behind multi-GiB file I/O. The
+ // ledger serializes it against Seal/MarkUncertain and rejects nonactive.
+ if r.URL.Path=="/gmag/v1/heartbeat"{
+  rec,e:=p.ledger.Heartbeat(req)
+  if e!=nil{if errors.Is(e,origingrant.ErrState){http.Error(w,"active grant required",409)}else{p.replyError(w,e)};return}
+  sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec});return
+ }
 	rec,found,e:=p.ledger.Lookup(req)
 	if e!=nil{p.replyError(w,e);return}
 	if !found{http.Error(w,"unknown grant",409);return}
