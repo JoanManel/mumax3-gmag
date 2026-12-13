@@ -96,5 +96,6 @@ func TestHostedTLSOriginWorker(t *testing.T){
  t.Log("verified actual TLS origin and worker: grant, file transport, log, heartbeat, seal and publication")
  if canTestContainment(){
   t.Run("controlled_service_tls",func(t *testing.T){testControlledWorkerService(t,root,addr,id,server,mock,caPath)})
+  t.Run("managed_service_tls",func(t *testing.T){testManagedWorkerService(t,root,addr,id,server,mock,caPath)})
  }
 }
