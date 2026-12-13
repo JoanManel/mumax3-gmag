@@ -338,3 +338,6 @@ Adds public upstream OVF/PNG transport and decoder checks to native hosted origi
 
 ## U1 web interface candidate
 S3b checkpoint f149f466b1e5ef53e2dbe9f65fcf810c4e68f57e passed CI 49164498465; S4 checkpoint 8efdd43c038631f5f2c7620addc1f69f9ce0bcac passed both native jobs in CI 49164928925. No physical science acceptance. U1 introduces mode-aware local compute monitoring and responsive legacy layout, no managed allocation controls in DOM, additive local per-device projection. Protected history and authorized result navigation remain U2; real browser acceptance U3. No engine, external protocol or production changes.
+
+## U2a protected history candidate
+U1 checkpoint 240e81b94abb5986fb70cc5a852a8880e9caea09 passed CI 49165498743. Adds administrator-only paginated read projection and origin dashboard, no scheduler or allocation mutation; historical results and orphan outputs distinguished. U2b authorized result navigation, U3 browser tests pending. No GPUadmin change.
