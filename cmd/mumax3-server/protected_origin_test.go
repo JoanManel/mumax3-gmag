@@ -213,7 +213,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	sealReq:=terminalRequest{OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,ExitStatus:&exit,Evidence:&evidence}
 	call("POST","/gmag/v1/seal",testOther,sealReq,409)
 	sealed:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
-	if sealed.Record==nil||sealed.Record.State!=origingrant.Sealed||sealed.Record.ExitStatus!=0||sealed.Record.Manifest.Files!=2||sealed.Record.Manifest.Bytes<=10||len(sealed.Record.Manifest.SHA256)!=64{t.Fatal(sealed)}
+	if sealed.Record==nil||sealed.Record.State!=origingrant.Sealed||sealed.Record.ExitStatus!=0||sealed.Record.Manifest.Files!=3||sealed.Record.Manifest.Bytes<=10||len(sealed.Record.Manifest.SHA256)!=64{t.Fatal(sealed)}
 	replaySeal:=call("POST","/gmag/v1/seal",testWorker,sealReq,200)
 	if replaySeal.Record==nil||*replaySeal.Record!=*sealed.Record{t.Fatal(replaySeal)}
 	exit=1
@@ -253,6 +253,13 @@ func TestHostedProtectedOrigin(t *testing.T){
  verified:=call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
  if verified.Record==nil||*verified.Record!=*published.Record{t.Fatal(verified)}
  finalOut:=filepath.Join(root,"user","nested","c.out")
+ provenancePath:=filepath.Join(finalOut,".gmag-inputs.json")
+ provenanceBytes,e:=os.ReadFile(provenancePath);if e!=nil{t.Fatal(e)}
+ if !strings.Contains(string(provenanceBytes),fmt.Sprintf("%x",sha256.Sum256([]byte("synthetic auxiliary"))))||!strings.Contains(string(provenanceBytes),req(4).OperationID){t.Fatal("missing original input provenance")}
+ if e=os.WriteFile(provenancePath,[]byte("{}"),0600);e!=nil{t.Fatal(e)}
+ call("POST","/gmag/v1/verify-publication",testWorker,req(4),503)
+ if e=os.WriteFile(provenancePath,provenanceBytes,0600);e!=nil{t.Fatal(e)}
+ call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
  file:=filepath.Join(finalOut,"table.txt")
  original,readErr:=os.ReadFile(file);if readErr!=nil{t.Fatal(readErr)}
  if e=os.WriteFile(file,[]byte("tampered"),0600);e!=nil{t.Fatal(e)}
