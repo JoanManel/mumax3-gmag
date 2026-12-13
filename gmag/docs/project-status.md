@@ -323,3 +323,6 @@ Adds exclusive detached evidence manifest creation and read-only inventory verif
 
 ## S1 scientific input candidate
 R5 checkpoint 6b20b85e158c2c54bde317cab5c61bfd714e13b9 passed CI 49159895871. New branch for phase 3: explicit per-job input declaration and frozen input snapshot, independent of output manifest. No engine or external contract change. See scientific-inputs.md; candidate native tests required.
+
+## S2 provenance candidate
+S1 checkpoint cc46c2724dc9ad370a62287c79e7bf5313d6daa4 passed native CI 49161278979. S2 verifies frozen inputs before sealing and includes origin-owned provenance in the existing output manifest; no schema, receipt encoding, engine or GPUadmin change. Old publications retain their original manifest. Candidate validation required.

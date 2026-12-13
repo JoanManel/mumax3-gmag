@@ -376,8 +376,10 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 	if !seal{
 		rec,e=p.ledger.Heartbeat(req)
 	}else{
-		manifest,err:=p.files.Manifest(rec.Job,req.OperationID)
-		if err==nil{err=p.files.VerifyWorkerLog(req.OperationID,*in.Evidence)}
+		err:=p.files.VerifyWorkerLog(req.OperationID,*in.Evidence)
+		if err==nil{err=p.files.BindInputs(rec)}
+		var manifest origingrant.Manifest
+		if err==nil{manifest,err=p.files.Manifest(rec.Job,req.OperationID)}
 		if err!=nil{
 			_,markErr:=p.ledger.MarkUncertain(req,rec.Job,"staged manifest verification failed")
 			if markErr!=nil{p.replyError(w,markErr);return}

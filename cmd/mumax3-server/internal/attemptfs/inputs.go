@@ -121,27 +121,9 @@ func(s Store) readFrozen(w http.ResponseWriter,job,op,name string)error{
  info,e:=checkPath(stage,op+".inputs",false);if e!=nil{return e}
  if !info.IsDir(){return ErrScope}
  frozen,e:=stage.OpenRoot(op+".inputs");if e!=nil{return e};defer frozen.Close()
- b,e:=readSmall(frozen,"inventory.json",512*1024);if e!=nil{return e}
- var inv inputInventory
- d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields()
- if e=d.Decode(&inv);e!=nil||d.Decode(new(any))!=io.EOF||inv.Version!=1||inv.Job!=job||len(inv.Files)==0||len(inv.Files)>maxInputs+1{return ErrConflict}
- canonical,e:=json.Marshal(inv)
- if e!=nil||!bytes.Equal(append(canonical,'\n'),b){return ErrConflict}
- mainFound:=false
+ inv,e:=loadInputInventory(frozen,job);if e!=nil{return e}
  index:=-1
- var total int64
- prev:=""
- seen:=map[string]bool{}
- for i,item:=range inv.Files{
-  digest,e:=hex.DecodeString(item.SHA256)
-  key:=strings.ToLower(item.Path)
-  if item.Path<=prev||seen[key]||(item.Path!=job&&!auxiliaryPath(job,item.Path))||item.Bytes<0||item.Bytes>maxInputBytes-total||
-   e!=nil||len(digest)!=32||hex.EncodeToString(digest)!=item.SHA256{return ErrConflict}
-  prev=item.Path;seen[key]=true;total+=item.Bytes
-  if item.Path==job{mainFound=true}
-  if item.Path==name{index=i}
- }
- if !mainFound{return ErrConflict}
+ for n,item:=range inv.Files{if item.Path==name{index=n;break}}
  if index<0{return ErrScope}
  item:=inv.Files[index]
  // Verify the exact private file before exposing any bytes. No live source
@@ -160,4 +142,27 @@ func(s Store) readFrozen(w http.ResponseWriter,job,op,name string)error{
  n,e=io.Copy(w,io.LimitReader(f,item.Bytes+1))
  if e!=nil||n!=item.Bytes{panic(http.ErrAbortHandler)}
  return nil
+}
+
+func loadInputInventory(frozen *os.Root,job string)(inv inputInventory,err error){
+ b,e:=readSmall(frozen,"inventory.json",512*1024);if e!=nil{return inv,e}
+ d:=json.NewDecoder(bytes.NewReader(b));d.DisallowUnknownFields()
+ if e=d.Decode(&inv);e!=nil||d.Decode(new(any))!=io.EOF||inv.Version!=1||inv.Job!=job||len(inv.Files)==0||len(inv.Files)>maxInputs+1{return inv,ErrConflict}
+ canonical,e:=json.Marshal(inv)
+ if e!=nil||!bytes.Equal(append(canonical,'\n'),b){return inv,ErrConflict}
+ mainFound:=false
+ var total int64
+ prev:=""
+ seen:=map[string]bool{}
+ for _,item:=range inv.Files{
+  digest,e:=hex.DecodeString(item.SHA256)
+  key:=strings.ToLower(item.Path)
+  if item.Path<=prev||seen[key]||(item.Path!=job&&!auxiliaryPath(job,item.Path))||item.Bytes<0||item.Bytes>maxInputBytes-total||
+   e!=nil||len(digest)!=32||hex.EncodeToString(digest)!=item.SHA256{return inv,ErrConflict}
+  prev=item.Path;seen[key]=true;total+=item.Bytes
+  if item.Path==job{mainFound=true}
+ }
+ if !mainFound{return inv,ErrConflict}
+
+ return inv,nil
 }

@@ -44,17 +44,17 @@ func manifestRootBudget(root *os.Root,job string,published bool,budget *observat
 		Bytes int64
 	}
 	seen:=map[string]bool{}
-	out:=strings.TrimSuffix(job,".mx3")+".out/"
 	e:=fs.WalkDir(root.FS(),".",func(name string,d fs.DirEntry,err error)error{
 		if err!=nil{return err}
 		if err=budget.entry();err!=nil{return err}
 		if name=="."{return nil}
 		if published&&(name=="exitstatus"||name=="duration"||name=="start"||name=="stdout.txt"||name==receiptName){if d.IsDir(){return ErrScope};return nil}
-		if _,_,err=Scope(job,"read",out+name);err!=nil{return err}
+		if err=publicationPath(job,name);err!=nil{return err}
 		key:=strings.ToLower(name)
 		if seen[key]{return ErrConflict}
 		seen[key]=true
 		info,err:=checkPath(root,name,false);if err!=nil{return err}
+		if name==provenanceName&&!info.Mode().IsRegular(){return ErrScope}
 		if info.IsDir(){return enc.Encode(entry{Path:name,Kind:"directory"})}
 		if !info.Mode().IsRegular(){return ErrScope}
 		f,err:=root.Open(filepath.FromSlash(name));if err!=nil{return err}

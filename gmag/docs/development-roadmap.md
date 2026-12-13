@@ -41,3 +41,5 @@ The original v0.1 design and development-slice documents are historical engineer
 Phase 2 candidate implementation is stacked in PR #6. R5 covers detached evidence integrity and migration decision gates; joint managed recovery, full restoration and physical acceptance remain open. Proceed with phase 3 scientific compatibility without weakening those gates.
 
 Phase 3 S1: explicit per-job auxiliary dependencies and private frozen input snapshot, see [scientific inputs](scientific-inputs.md). No engine change; publication provenance and real engine/large-output acceptance remain open.
+
+Phase 3 S2 candidate: publication-bound input inventory through the existing output manifest and receipt. Historical publications remain unchanged; no full scientific reproducibility claim. See scientific-inputs.md.
