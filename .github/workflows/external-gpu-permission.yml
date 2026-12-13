@@ -39,6 +39,10 @@ jobs:
           go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/workerloop ./cmd/mumax3-server/internal/protectedworker ./cmd/mumax3-server/internal/coordwire ./cmd/mumax3-server/internal/continuity
           go vet -mod=readonly ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/continuity
           go build -mod=readonly -o "$RUNNER_TEMP/server.exe" ./cmd/mumax3-server
+      - name: Linux managed process wire test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python gmag/tests/managed-process/test_managed_process.py --server "$RUNNER_TEMP/server.exe"
       - name: Linux admission race detector
         if: runner.os == 'Linux'
         shell: bash
