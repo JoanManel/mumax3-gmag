@@ -95,8 +95,13 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  if e!=nil||code!=200||!v.GPUs[0].Drained||v.GPUs[0].Token!=(gpucontrol.Token{}){t.Fatal(code,v,e)}
  // The second input must remain available, and re-enabling the same GPU
  // must permit a new protected execution with verified result publication.
+ // The mock's single-job barrier must be re-armed only after verified drain.
+ if e=os.Remove(filepath.Join(barrier,"started"));e!=nil{t.Fatal(e)}
+ if e=os.Remove(filepath.Join(barrier,"release"));e!=nil{t.Fatal(e)}
  code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&enable})
  if e!=nil||code!=200{t.Fatal(code,v,e)}
+ eventually(t,"standalone second mock starts",10*time.Second,func()bool{_,e:=os.Stat(filepath.Join(barrier,"started"));return e==nil})
+ if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
  eventually(t,"standalone re-enabled worker publishes second job",15*time.Second,func()bool{
   data,e:=os.ReadFile(filepath.Join(root,"user","nested","k.out","mock-result.txt"))
   if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){return false}
