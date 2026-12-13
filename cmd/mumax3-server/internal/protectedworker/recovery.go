@@ -64,19 +64,8 @@ func NewRecoveryInspector(m *gpucontrol.DurableManager, spool string, origins []
 }
 
 func (i *RecoveryInspector) peerMatch(raw string) (string, string) {
-	if len(raw) == 0 || len(raw) > 8192 { return "invalid", "" }
-	d := json.NewDecoder(bytes.NewBufferString(raw))
-	d.DisallowUnknownFields()
-	var peer peerDescriptor
-	if d.Decode(&peer) != nil || d.Decode(new(any)) != io.EOF { return "invalid", "" }
-	// The production descriptor is canonical json.Marshal output. Reject
-	// duplicate keys, alternate casing, trailing whitespace and other forms
-	// rather than accepting an ambiguous identity from persistent state.
-	canonical, err := json.Marshal(peer)
-	if err != nil || string(canonical) != raw || peer.Protocol != "protected-v1" ||
-		!validHex(peer.OriginID,16) || peer.Worker == "" || peer.Address == "" {
-		return "invalid", ""
-	}
+	peer,ok:=parseRecoveryPeer(raw)
+	if !ok{return "invalid",""}
 	matches := 0
 	for _, known := range i.peers {
 		if peer == known { matches++ }
@@ -151,4 +140,21 @@ func (i *RecoveryInspector) openSpool() *os.Root {
 		}
 	}
 	return root
+}
+
+func parseRecoveryPeer(raw string)(peerDescriptor,bool){
+	if len(raw) == 0 || len(raw) > 8192 { return peerDescriptor{},false }
+	d := json.NewDecoder(bytes.NewBufferString(raw))
+	d.DisallowUnknownFields()
+	var peer peerDescriptor
+	if d.Decode(&peer) != nil || d.Decode(new(any)) != io.EOF { return peerDescriptor{},false }
+	// The production descriptor is canonical json.Marshal output. Reject
+	// duplicate keys, alternate casing, trailing whitespace and other forms
+	// rather than accepting an ambiguous identity from persistent state.
+	canonical, err := json.Marshal(peer)
+	if err != nil || string(canonical) != raw || peer.Protocol != "protected-v1" ||
+		!validHex(peer.OriginID,16) || peer.Worker == "" || peer.Address == "" {
+		return peerDescriptor{},false
+	}
+	return peer,true
 }

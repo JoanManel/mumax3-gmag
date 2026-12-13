@@ -122,9 +122,13 @@ func (i *RecoveryInspector) ObserveSpool(ctx context.Context,uuid,operation stri
  ctx,cancel:=context.WithTimeout(ctx,5*time.Second);defer cancel()
  var peer peerDescriptor
  if json.Unmarshal([]byte(device.Peer),&peer)!=nil{out.Result="peer_not_verified";return}
- req:=origingrant.Request{OriginID:peer.OriginID,OperationID:operation,Worker:peer.Worker,GPU:uuid}
- r,rs:=readCanonicalEvidence[report](root,operation+".report.json")
- receipt,cs:=readCanonicalEvidence[origingrant.Record](root,operation+".receipt.json")
+ return inspectSpoolArtifacts(ctx,root,before,device,peer,out)
+}
+
+func inspectSpoolArtifacts(ctx context.Context,root *os.Root,before gpucontrol.RecoverySnapshot,device gpucontrol.Status,peer peerDescriptor,out SpoolObservation) SpoolObservation{
+ req:=origingrant.Request{OriginID:peer.OriginID,OperationID:device.Token.OperationID,Worker:peer.Worker,GPU:device.Identity.UUID}
+ r,rs:=readCanonicalEvidence[report](root,device.Token.OperationID+".report.json")
+ receipt,cs:=readCanonicalEvidence[origingrant.Record](root,device.Token.OperationID+".receipt.json")
  out.Report,out.Receipt=rs,cs
  if cs=="parsed"{
   out.Receipt="invalid_record"
@@ -132,20 +136,20 @@ func (i *RecoveryInspector) ObserveSpool(ctx context.Context,uuid,operation stri
    out.Receipt="historical_record_consistent"
   }
  }
- if rs!="parsed"{out.Result="incomplete_or_inconsistent";return}
+ if rs!="parsed"{out.Result="incomplete_or_inconsistent";return out}
  out.Report="invalid_record"
  out.Result="incomplete_or_inconsistent"
- if r.Version!=1||r.Peer!=peer||r.Request!=req||r.Job!=device.JobID{return}
- if _,e:=origingrant.PathKey(r.Job);e!=nil{return}
+ if r.Version!=1||r.Peer!=peer||r.Request!=req||r.Job!=device.JobID{return out}
+ if _,e:=origingrant.PathKey(r.Job);e!=nil{return out}
  ev:=origingrant.TerminalEvidence{StartNS:r.Child.StartedAt.UnixNano(),DurationNS:int64(r.Child.Duration),
  ExitCode:r.Child.ExitCode,LogSHA256:r.LogSHA256,LogBytes:r.LogBytes}
  exit:=0
  if ev.ExitCode!=0{exit=1}
  // A report may be written after an incomplete child attempt. Only the
  // measured terminal fields are validated, never inferred tree quiescence.
- if r.Child.StartedAt.IsZero()||!ev.Valid(exit){out.Result="incomplete_or_inconsistent";return}
+ if r.Child.StartedAt.IsZero()||!ev.Valid(exit){out.Result="incomplete_or_inconsistent";return out}
  out.Report="terminal_fields_consistent"
- out.Log=checkEvidenceLog(ctx,root,operation+".log",ev)
+ out.Log=checkEvidenceLog(ctx,root,device.Token.OperationID+".log",ev)
  out.ContainmentStart,out.ContainmentEmpty,out.ProcessEvidence=observeContainment(root,before,device,peer,ev,out.Log=="matches_report")
  if out.Receipt=="historical_record_consistent"{
   out.CrossCheck="mismatch"

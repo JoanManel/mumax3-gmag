@@ -299,3 +299,6 @@ R2c2a final checkpoint f3b0cefabee6b8422b7363464583668021806b6b passed CI 491535
 
 ## R2c2c Windows observation candidate
 Previous R2c2b exact checkpoint e4904abfca5abaab54fb0af7f64426dd5368fbe4 passed native CI 49153870375. New Windows launches use private randomly named Job Objects with no destructive close limit, exclusive creation and read-only re-open observation. Absent or replaced authority remains unverified; no recovery transition. See recovery-publication-evidence.md. Native candidate tests required. No operational or external protocol change.
+
+## R2 offline evidence candidate
+Extends the detached inspector to compare copied spool artifacts against the exact recorded DB token, store/checkpoint lineage and peer/job, without constructing a manager or loading credentials. Windows last-owner-handle fixture exposed an actual limitation: a named object may become unavailable while the member process is still alive. Keep unknown, not empty; no permanent keeper added. Offline artifact consistency is explicitly not current origin, process or authority evidence. Native candidate validation required. No operational change.

@@ -33,6 +33,15 @@ type OfflineRecoveryReport struct {
 	Truncated bool
 	CheckpointDigest, Witness, PhysicalIdentity, ProcessEvidence, OriginEvidence string
 	Devices []OfflineRecoveryDevice
+ evidence RecoverySnapshot // private in-process evidence; never encoded
+}
+
+// EvidenceSnapshot returns a detached, unverified copy for the offline
+// artifact inspector. This is not a runtime authority or a public projection.
+func(r OfflineRecoveryReport) EvidenceSnapshot() RecoverySnapshot {
+ s:=r.evidence
+ s.Devices=append([]Status(nil),s.Devices...)
+ return s
 }
 
 type OfflineRecoveryDevice struct {
@@ -141,25 +150,30 @@ func InspectOfflineRecovery(root string)(OfflineRecoveryReport,error){
 		SchemaVersion:version,Revision:strconv.FormatInt(revision,10),ControlRevision:strconv.FormatInt(controlRevision,10),
 		ControllerDirty:dirty==1,RecoveryRequired:recovery==1,CheckpointDigest:"not_applicable",Witness:"not_applicable",
 		PhysicalIdentity:"not_checked",ProcessEvidence:"not_checked",OriginEvidence:"not_checked",Devices:[]OfflineRecoveryDevice{}}
+	out.evidence=RecoverySnapshot{StoreID:id,Revision:revision,ControlRevision:controlRevision,Managed:version==5,RecoveryRequired:dirty==1||recovery==1}
 	if e=q.QueryRow("SELECT count(*) FROM gpus").Scan(&out.TotalDevices);e!=nil||out.TotalDevices<0{return out,invalid}
 	out.Truncated=out.TotalDevices>maxOfflineDevices
-	rows,e:=q.Query("SELECT g.uuid,g.slot,g.enabled,"+permissions+",o.operation_id,o.sequence,o.phase,o.uncertain,o.peer IS NOT NULL,o.job_id IS NOT NULL FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid LIMIT ?",maxOfflineDevices)
+	rows,e:=q.Query("SELECT g.uuid,g.slot,g.enabled,"+permissions+",o.operation_id,o.sequence,o.phase,o.uncertain,o.peer,o.job_id FROM gpus g LEFT JOIN operations o ON o.gpu_uuid=g.uuid ORDER BY g.uuid LIMIT ?",maxOfflineDevices)
 	if e!=nil{return out,invalid}
 	for rows.Next(){
 		var d OfflineRecoveryDevice
-		var enabled,managed,allowed,peer,job int
+		var enabled,managed,allowed int
+		var peer,job sql.NullString
 		var op,phase sql.NullString
 		var seq,uncertain sql.NullInt64
 		if e=rows.Scan(&d.UUID,&d.Slot,&enabled,&managed,&allowed,&op,&seq,&phase,&uncertain,&peer,&job);e!=nil||
 			len(d.UUID)>256||strings.TrimSpace(d.UUID)!=d.UUID||d.UUID==""||d.Slot<0||enabled<0||enabled>1||managed<0||managed>1||allowed<0||allowed>managed{rows.Close();return out,invalid}
 		d.NativeEnabled=enabled==1;d.Managed=managed==1;d.ExternalAllowed=allowed==1;d.Activity=Idle
 		if op.Valid{
-			if !validID(op.String)||!seq.Valid||seq.Int64<=0||seq.Int64>sequence||!phase.Valid||!uncertain.Valid||uncertain.Int64<0||uncertain.Int64>1||peer!=1{rows.Close();return out,invalid}
+			if !validID(op.String)||!seq.Valid||seq.Int64<=0||seq.Int64>sequence||!phase.Valid||!uncertain.Valid||uncertain.Int64<0||uncertain.Int64>1||!peer.Valid||len(peer.String)>8192||len(job.String)>8192{rows.Close();return out,invalid}
 			d.Activity=Activity(phase.String)
-			if (d.Activity!=Claiming&&d.Activity!=Running&&d.Activity!=Finishing)||(d.Activity!=Claiming&&job!=1){rows.Close();return out,invalid}
-			d.OperationID=op.String;d.Sequence=strconv.FormatInt(seq.Int64,10);d.Uncertain=uncertain.Int64==1;d.PeerRecorded=true;d.JobRecorded=job==1
+			if (d.Activity!=Claiming&&d.Activity!=Running&&d.Activity!=Finishing)||(d.Activity!=Claiming&&!job.Valid){rows.Close();return out,invalid}
+			d.OperationID=op.String;d.Sequence=strconv.FormatInt(seq.Int64,10);d.Uncertain=uncertain.Int64==1;d.PeerRecorded=true;d.JobRecorded=job.Valid
 		}
 		out.Devices=append(out.Devices,d)
+		if op.Valid{
+		 out.evidence.Devices=append(out.evidence.Devices,Status{Identity:Identity{UUID:d.UUID,Slot:d.Slot},Enabled:d.NativeEnabled,Activity:d.Activity,Uncertain:d.Uncertain,Token:Token{UUID:d.UUID,OperationID:op.String,Sequence:uint64(seq.Int64)},Peer:peer.String,JobID:job.String})
+		}
 	}
 	if e=rows.Err();e!=nil{rows.Close();return out,invalid}
 	if e=rows.Close();e!=nil{return out,invalid}
@@ -171,6 +185,7 @@ func InspectOfflineRecovery(root string)(OfflineRecoveryReport,error){
 		}
 		var checkpoint,digest string
 		if e=q.QueryRow("SELECT checkpoint_id,digest FROM continuity_checkpoint WHERE singleton=1").Scan(&checkpoint,&digest);e!=nil||!validID(checkpoint)||!validDigest(digest){return out,invalid}
+		out.evidence.RunningCheckpointID=checkpoint
 		computed,e:=stateDigest(q)
 		if e!=nil{return out,invalid}
 		out.CheckpointDigest="differs_from_snapshot"
