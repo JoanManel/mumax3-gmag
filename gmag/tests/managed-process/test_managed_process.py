@@ -249,8 +249,8 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         self.config['UUIDs'] = [GPU, second]
         # Standalone inherits a synthetic environment. The fake simulator
         # records initialization probes only and never performs a calculation.
-        self.probe.write_text(f"#!/bin/sh\nprintf '%s\\\n' '{GPU}' '{second}'\n", encoding='ascii')
-        self.sim.write_text(f"#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = '-test' ] && [ \"$2\" = '-gpu=0' ] || exit 92\nprintf 'initialization-only\\\n' >> '{self.probe_log}'\n", encoding='ascii')
+        self.probe.write_text(f"#!/bin/sh\nprintf '%s\\n' '{GPU}' '{second}'\n", encoding='ascii')
+        self.sim.write_text(f"#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = '-test' ] && [ \"$2\" = '-gpu=0' ] || exit 92\nprintf 'initialization-only\\n' >> '{self.probe_log}'\n", encoding='ascii')
         self.config_path.write_bytes(compact(self.config))
         result = subprocess.run(self.args(True), cwd=self.root, capture_output=True, timeout=30)
         require(result.returncode == 0, 'standalone initialization failed: '+result.stderr.decode(errors='replace')[-1000:])
