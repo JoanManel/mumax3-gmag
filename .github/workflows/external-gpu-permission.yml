@@ -42,6 +42,15 @@ jobs:
           go vet -mod=readonly ./cmd/mumax3-server ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/continuity
           go build -mod=readonly -o "$RUNNER_TEMP/server.exe" ./cmd/mumax3-server
           go build -mod=readonly -o "$RUNNER_TEMP/mock.exe" ./gmag/tests/mock-mumax
+      - name: Linux real-browser synthetic UI acceptance
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/gmag-browser-env"
+          "$RUNNER_TEMP/gmag-browser-env/bin/python" -m pip install "playwright==1.57.0"
+          google-chrome --version
+          "$RUNNER_TEMP/gmag-browser-env/bin/python" gmag/tests/web-interface/browser.test.py
       - name: Linux managed process wire test
         if: runner.os == 'Linux'
         shell: bash
