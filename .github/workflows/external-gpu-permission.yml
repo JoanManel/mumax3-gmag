@@ -103,7 +103,15 @@ jobs:
       - name: Native pilot helper smoke
         if: github.ref == 'refs/heads/gmag/physical-pilot'
         shell: bash
-        run: python gmag/tools/pilot/test_pilot.py "$RUNNER_TEMP/server.exe" "$RUNNER_TEMP/mock.exe"
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            cg="/sys/fs/cgroup/gmag-pilot-helper-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            sudo mkdir "$cg"
+            trap 'sudo rmdir "$cg"' EXIT
+            export GMAG_PILOT_TEST_CGROUP="$cg"
+          fi
+          python gmag/tools/pilot/test_pilot.py "$RUNNER_TEMP/server.exe" "$RUNNER_TEMP/mock.exe"
       - name: Package native physical pilot candidate
         if: github.ref == 'refs/heads/gmag/physical-pilot'
         shell: bash

@@ -48,7 +48,7 @@ def main(server, mock):
                     "--gpu","GPU-11111111-1111-1111-1111-111111111111",
                     "--listen",f"127.0.0.1:{port()}","--invite",origin/"invites/fixture.json"]
             if os.name!="nt":
-                params.extend(["--cgroup","/sys/fs/cgroup"])
+                params.extend(["--cgroup",os.environ["GMAG_PILOT_TEST_CGROUP"]])
             call(*params)
             cfg=json.loads((worker/"worker.json").read_text())
             assert cfg["Mode"]=="standalone" and cfg["UUIDs"]==["GPU-11111111-1111-1111-1111-111111111111"]
