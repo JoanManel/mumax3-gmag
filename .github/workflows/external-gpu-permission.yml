@@ -1,7 +1,7 @@
 name: External GPU permission validation
 'on':
   push:
-    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1, gmag/external-server-config, gmag/recovery-diagnostics]
+    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1, gmag/external-server-config, gmag/recovery-diagnostics, gmag/scientific-inputs]
 permissions:
   contents: read
 jobs:
@@ -31,6 +31,7 @@ jobs:
           go mod download
           go mod verify
           git diff --exit-code -- go.mod go.sum
+          python gmag/tests/scientific-compatibility/test_fixture.py
           python gmag/tests/sqlite-schema/test_schema.py
           python gmag/tests/sqlite-schema/test_schema_v2.py
           python gmag/tests/sqlite-schema/test_schema_v3.py

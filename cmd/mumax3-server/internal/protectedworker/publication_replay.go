@@ -29,7 +29,13 @@ type publicationReplayIntent struct{
  ExpectedCompleted origingrant.Record
 }
 
-func (i *RecoveryInspector) ReplayPublication(ctx context.Context,uuid,op string,revision int64,apply bool)(out PublicationReplayResult){
+func (i *RecoveryInspector) ReplayPublication(ctx context.Context,uuid,op string,revision int64,apply bool) PublicationReplayResult{
+ return i.ReplayPublicationWithBudget(ctx,uuid,op,revision,apply,false)
+}
+func(i *RecoveryInspector) ReplayPublicationLarge(ctx context.Context,uuid,op string,revision int64,apply bool) PublicationReplayResult{
+ return i.ReplayPublicationWithBudget(ctx,uuid,op,revision,apply,true)
+}
+func(i *RecoveryInspector) ReplayPublicationWithBudget(ctx context.Context,uuid,op string,revision int64,apply,large bool)(out PublicationReplayResult){
  out=PublicationReplayResult{Protocol:"gmag-mumax-publication-replay/1",UUID:uuid,OperationID:op,Result:"not_eligible"}
  if len(uuid)==0||len(uuid)>256||!validHex(op,16){return}
  select{case i.querySlot<-struct{}{}:defer func(){<-i.querySlot}();default:out.Result="busy";return}
@@ -53,15 +59,26 @@ func (i *RecoveryInspector) ReplayPublication(ctx context.Context,uuid,op string
  root:=i.openSpool()
  if root==nil{out.Result="spool_unavailable";return}
  defer root.Close()
- ctx,cancel:=context.WithTimeout(ctx,20*time.Second);defer cancel()
- local,ok:=collectCompletedLocal(ctx,root,before,d,p)
+ timeout:=20*time.Second
+ remoteTimeout:=min(cfg.RequestTimeout,5*time.Second)
+ logLimit:=int64(maxEvidenceLog)
+ suffix:=""
+ if large{
+  timeout=cfg.largeRecoveryTimeout()
+  if timeout<=0{out.Result="large_recovery_disabled";return}
+  remoteTimeout=timeout;logLimit=largeEvidenceLog;suffix="-large"
+ }
+ ctx,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
+ local,ok:=collectCompletedLocalLimit(ctx,root,before,d,p,logLimit)
  if !ok{out.Result="terminal_evidence_unverified";return}
  scheme,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM)
  if e!=nil{out.Result="peer_not_verified";return}
  defer tr.CloseIdleConnections()
- c:=client{cfg:cfg,scheme:scheme,http:peertransport.Client(tr,min(cfg.RequestTimeout,5*time.Second))}
+ c:=client{cfg:cfg,scheme:scheme,http:peertransport.Client(tr,remoteTimeout)}
  req:=origingrant.Request{OriginID:cfg.OriginID,OperationID:op,Worker:cfg.Worker,GPU:uuid}
- rec,e:=c.callContext(ctx,"query",req,nil)
+ query:=c
+ query.http=peertransport.Client(tr,min(cfg.RequestTimeout,5*time.Second))
+ rec,e:=query.callContext(ctx,"query",req,nil)
  if e!=nil||!validObservedRecord(rec,d)||rec.Job!=d.JobID||rec.Terminal!=local.End.Terminal||
   (rec.State!=origingrant.Sealed&&rec.State!=origingrant.Installing&&rec.State!=origingrant.Completed){out.Result="publication_not_verified";return}
  out.OriginState=string(rec.State)
@@ -69,9 +86,9 @@ func (i *RecoveryInspector) ReplayPublication(ctx context.Context,uuid,op string
  if local.ReceiptPresent&&(rec.State!=origingrant.Completed||local.Receipt!=expected){out.Result="contradictory_receipt";return}
  route:="verify-pending-publication"
  if rec.State==origingrant.Completed{route="verify-publication"}
- verified,e:=c.callContext(ctx,route,req,nil)
+ verified,e:=c.callContext(ctx,route+suffix,req,nil)
  if e!=nil||verified!=rec{out.Result="publication_not_verified";return}
- again,ok:=collectCompletedLocal(ctx,root,before,d,p)
+ again,ok:=collectCompletedLocalLimit(ctx,root,before,d,p,logLimit)
  if !ok||!reflect.DeepEqual(local,again)||ctx.Err()!=nil||!reflect.DeepEqual(before,i.manager.ObserveRecovery()){out.Result="observation_invalidated";return}
  if rec.State==origingrant.Completed{out.Result="already_published";out.PublicationVerified=true;return}
  out.Result="proposal_ready"
@@ -85,14 +102,14 @@ func (i *RecoveryInspector) ReplayPublication(ctx context.Context,uuid,op string
   existing,status:=readCanonicalEvidence[publicationReplayIntent](root,name)
   if status!="parsed"||!reflect.DeepEqual(existing,intent){out.Result="audit_unavailable_or_conflicting";return}
  }
- again,ok=collectCompletedLocal(ctx,root,before,d,p)
+ again,ok=collectCompletedLocalLimit(ctx,root,before,d,p,logLimit)
  if !ok||!reflect.DeepEqual(local,again)||ctx.Err()!=nil{out.Result="observation_invalidated";return}
  if e=i.manager.CheckPublicationReplayAt(before,d.Token);e!=nil{out.Result="authority_not_verified";return}
  // Publish rechecks the sealed source, exact identity and no-overwrite
  // destination under the origin's attempt lock. A lost response is unknown.
  done,e:=c.callContext(ctx,"publish",req,nil)
  if e!=nil||done!=expected{out.Result="publication_outcome_unknown";return}
- fresh,e:=c.callContext(ctx,"verify-publication",req,nil)
+ fresh,e:=c.callContext(ctx,"verify-publication"+suffix,req,nil)
  if e!=nil||fresh!=expected{out.Result="publication_outcome_unknown";return}
  out.OriginState=string(fresh.State)
  out.Result="publication_verified"

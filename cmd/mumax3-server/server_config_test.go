@@ -32,9 +32,9 @@ func TestOriginConfiguration(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"Role":role,"JobsRoot":root,"Database":filepath.Join(root,"state.db")})
 		if _, err := parseOriginConfig(strings.NewReader(string(raw))); err == nil {t.Fatal("accepted incomplete or incompatible role", role)}
 	}
-	raw, _ := json.Marshal(map[string]any{"Role":"protected-origin","JobsRoot":root,"Database":filepath.Join(root,"state.db"),"Credentials":filepath.Join(root,"credentials.json"),"ListenOnly":true,"Listen":"127.0.0.1:8123"})
+	raw, _ := json.Marshal(map[string]any{"Role":"protected-origin","JobsRoot":root,"Database":filepath.Join(root,"state.db"),"Credentials":filepath.Join(root,"credentials.json"),"ListenOnly":true,"Listen":"127.0.0.1:8123","BulkTimeout":"30m"})
 	got, err = parseOriginConfig(strings.NewReader(string(raw)))
-	if err != nil || got["protected-origin"] == "" {t.Fatal(got,err)}
+	if err != nil || got["protected-origin"] == "" || got["protected-origin-bulk-timeout"]!="30m" {t.Fatal(got,err)}
 }
 
 func TestCanonicalJobsRoot(t *testing.T) {

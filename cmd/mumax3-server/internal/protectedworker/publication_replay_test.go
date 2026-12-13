@@ -21,6 +21,13 @@ import (
 )
 
 func TestPublicationReplayLostResponseDoesNotClearToken(t *testing.T){
+ for _,large:=range []bool{false,true}{
+  name:="ordinary";if large{name="large"}
+  t.Run(name,func(t *testing.T){testPublicationReplay(t,large)})
+ }
+}
+func testPublicationReplay(t *testing.T,large bool){
+ suffix:="";if large{suffix="-large"}
  dir:=t.TempDir()
  m,e:=gpucontrol.Initialize(filepath.Join(dir,"db"),[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
  if e!=nil{t.Fatal(e)};defer m.Close()
@@ -37,13 +44,13 @@ func TestPublicationReplayLostResponseDoesNotClearToken(t *testing.T){
   if e:=json.NewDecoder(r.Body).Decode(&in);e!=nil||in.OperationID!=rec.Request.OperationID||in.GPU!=rec.Request.GPU||in.OriginID!=id{t.Error("wrong identity",in,e)}
   switch r.URL.Path{
   case "/gmag/v1/query":
-  case "/gmag/v1/verify-pending-publication":
+  case "/gmag/v1/verify-pending-publication"+suffix:
    if !available||rec.State==origingrant.Completed{http.Error(w,"unverified",503);return}
   case "/gmag/v1/publish":
    publishCalls++
    rec.State=origingrant.Completed
    if loseResponse{http.Error(w,"simulated response loss",503);return}
-  case "/gmag/v1/verify-publication":
+  case "/gmag/v1/verify-publication"+suffix:
    if rec.State!=origingrant.Completed{http.Error(w,"unverified",503);return}
   default:t.Error("unexpected route",r.URL.Path);http.Error(w,"unexpected",400);return
   }
@@ -51,6 +58,7 @@ func TestPublicationReplayLostResponseDoesNotClearToken(t *testing.T){
  }))
  defer server.Close()
  cfg:=Config{Origin:strings.TrimPrefix(server.URL,"http://"),OriginID:id,Worker:"worker",Credential:secret,RequestTimeout:time.Second,Contain:true}
+ if large{cfg.BulkTimeout=30*time.Second}
  i:=NewRecoveryInspector(m,dir,[]Config{cfg})
  peer:=i.peers[0];raw,_:=json.Marshal(peer)
  if e=m.SetEnabled("GPU-a",true);e!=nil{t.Fatal(e)}
@@ -75,7 +83,14 @@ func TestPublicationReplayLostResponseDoesNotClearToken(t *testing.T){
  if e=writeJSON(filepath.Join(dir,op+".report.json"),rp);e!=nil{t.Fatal(e)}
  if e=writeContainment(dir,op+".containment-start.json",intent);e!=nil{t.Fatal(e)}
  before:=m.ObserveRecovery()
- run:=func(apply bool)PublicationReplayResult{return i.ReplayPublication(context.Background(),tok.UUID,op,before.Revision,apply)}
+ if !large{
+  disabled:=i.ReplayPublicationLarge(context.Background(),tok.UUID,op,before.Revision,false)
+  if disabled.Result!="large_recovery_disabled"{t.Fatal(disabled)}
+ }
+ run:=func(apply bool)PublicationReplayResult{
+  if large{return i.ReplayPublicationLarge(context.Background(),tok.UUID,op,before.Revision,apply)}
+  return i.ReplayPublication(context.Background(),tok.UUID,op,before.Revision,apply)
+ }
  if got:=run(true);got.Result!="terminal_evidence_unverified"{t.Fatal(got)}
  if e=writeContainment(dir,op+".containment-empty.json",containmentTerminal{Version:1,Intent:intent,Terminal:ev});e!=nil{t.Fatal(e)}
  if got:=run(false);got.Result!="proposal_ready"||got.PublicationVerified{t.Fatal(got)}
@@ -89,7 +104,8 @@ func TestPublicationReplayLostResponseDoesNotClearToken(t *testing.T){
  mu.Lock();calls:=publishCalls;mu.Unlock()
  if calls!=1{t.Fatal("duplicate publish",calls)}
  if !reflect.DeepEqual(before,m.ObserveRecovery()){t.Fatal("verification cleared retained token")}
- got:=i.ReconcileCompleted(context.Background(),tok.UUID,op,before.Revision,true)
+ var got CompletedRecoveryResult
+ if large{got=i.ReconcileCompletedLarge(context.Background(),tok.UUID,op,before.Revision,true)}else{got=i.ReconcileCompleted(context.Background(),tok.UUID,op,before.Revision,true)}
  if !got.Committed||got.Result!="committed"{t.Fatal(got)}
  if !m.Snapshot()[0].Drained()||m.Snapshot()[0].Eligible(){t.Fatal(m.Snapshot())}
 }

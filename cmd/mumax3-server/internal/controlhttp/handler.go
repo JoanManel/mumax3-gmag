@@ -14,6 +14,7 @@ import (
  "strconv"
  "strings"
  "sync"
+ "time"
 
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
  "github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
@@ -117,7 +118,7 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
  if r.URL.Path=="/control/v1/reconcile-denied-preview"||r.URL.Path=="/control/v1/reconcile-denied-commit"||r.URL.Path=="/control/v1/reconcile-completed-preview"||r.URL.Path=="/control/v1/reconcile-completed-commit"||r.URL.Path=="/control/v1/replay-publication-preview"||r.URL.Path=="/control/v1/replay-publication-commit"{
   if r.Method!="POST"{http.Error(w,"POST required",405);return}
   if h.recovery==nil{http.Error(w,"recovery diagnostics unavailable",503);return}
-  var in struct{UUID,OperationID,Session,Revision string}
+  var in struct{UUID,OperationID,Session,Revision string;Large bool}
   d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,1024));d.DisallowUnknownFields()
   if e:=d.Decode(&in);e!=nil{http.Error(w,"invalid recovery request",400);return}
   if e:=d.Decode(new(any));e!=io.EOF||len(in.UUID)==0||len(in.UUID)>256||len(in.OperationID)!=32{http.Error(w,"invalid recovery request",400);return}
@@ -129,12 +130,18 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
   h.mu.Unlock()
   if stopped{http.Error(w,"worker stopping",503);return}
   if in.Session!=session{http.Error(w,"stale session",409);return}
+  if in.Large{
+   if r.URL.Path=="/control/v1/reconcile-denied-preview"||r.URL.Path=="/control/v1/reconcile-denied-commit"{http.Error(w,"large mode not applicable",400);return}
+   timeout:=h.recovery.LargeRecoveryTimeout()
+   if timeout<=0{http.Error(w,"large recovery disabled",403);return}
+   if e=http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout+time.Second));e!=nil{http.Error(w,"large deadline unavailable",503);return}
+  }
   // Do not hold the handler lock across a remote observation.
   w.Header().Set("Content-Type","application/json")
   if r.URL.Path=="/control/v1/replay-publication-preview"||r.URL.Path=="/control/v1/replay-publication-commit"{
-   _=json.NewEncoder(w).Encode(h.recovery.ReplayPublication(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/replay-publication-commit"))
+   if in.Large{_=json.NewEncoder(w).Encode(h.recovery.ReplayPublicationLarge(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/replay-publication-commit"))}else{_=json.NewEncoder(w).Encode(h.recovery.ReplayPublication(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/replay-publication-commit"))}
   }else if r.URL.Path=="/control/v1/reconcile-completed-preview"||r.URL.Path=="/control/v1/reconcile-completed-commit"{
-   _=json.NewEncoder(w).Encode(h.recovery.ReconcileCompleted(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/reconcile-completed-commit"))
+   if in.Large{_=json.NewEncoder(w).Encode(h.recovery.ReconcileCompletedLarge(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/reconcile-completed-commit"))}else{_=json.NewEncoder(w).Encode(h.recovery.ReconcileCompleted(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/reconcile-completed-commit"))}
   }else{
    _=json.NewEncoder(w).Encode(h.recovery.ReconcileDeniedClaim(r.Context(),in.UUID,in.OperationID,rev,r.URL.Path=="/control/v1/reconcile-denied-commit"))
   }

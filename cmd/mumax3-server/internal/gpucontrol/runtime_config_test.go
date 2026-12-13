@@ -117,3 +117,16 @@ func TestPreparedManagedRuntimeProtected(t *testing.T) {
 	require(t, e)
 	require(t, r.Close())
 }
+
+func TestBulkTimeoutFingerprint(t *testing.T){
+ w,o,ids:=runtimeFixture(t)
+ a,e:=effectiveFingerprint(w,o,ids,testCoordToken);require(t,e)
+ w.BulkTimeout=w.RequestTimeout
+ b,e:=effectiveFingerprint(w,o,ids,testCoordToken);require(t,e)
+ if a!=b{t.Fatal("inherited timeout changed enrollment")}
+ w.BulkTimeout=10*time.Minute
+ b,e=effectiveFingerprint(w,o,ids,testCoordToken);require(t,e)
+ if a==b{t.Fatal("bulk budget not bound")}
+ w.BulkTimeout=time.Nanosecond
+ _,e=effectiveFingerprint(w,o,ids,testCoordToken);expect(t,e,ErrIdentity)
+}

@@ -42,6 +42,7 @@ type workerSettings struct {
  Coordination *gpucontrol.CoordinationOptions
  Environment []string
  ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval string
+ BulkTimeout string
 }
 
 func loadWorkerSettings(name string)(workerSettings,error){
@@ -88,6 +89,11 @@ func runControlledWorker()error{
  if e!=nil||len(token)!=32||hex.EncodeToString(token)!=settings.AdminToken{return errors.New("invalid admin token")}
  probe,e:=time.ParseDuration(settings.ProbeTimeout);if e!=nil||probe<=0{return errors.New("positive probe timeout required")}
  request,e:=time.ParseDuration(settings.RequestTimeout);if e!=nil||request<=0{return errors.New("positive request timeout required")}
+ bulk:=time.Duration(0)
+ if settings.BulkTimeout!=""{
+  bulk,e=time.ParseDuration(settings.BulkTimeout)
+  if e!=nil||bulk<request{return errors.New("BulkTimeout must be at least RequestTimeout")}
+ }
  heartbeat,e:=time.ParseDuration(settings.HeartbeatInterval);if e!=nil||heartbeat<=0{return errors.New("positive heartbeat interval required")}
  poll,e:=time.ParseDuration(settings.PollInterval);if e!=nil||poll<time.Second{return errors.New("poll interval must be at least one second")}
  if e=simprocess.CheckContainment(settings.CgroupRoot);e!=nil{return e}
@@ -104,7 +110,7 @@ func runControlledWorker()error{
   if o.CAFile!=""{ca,e=peertransport.ReadCA(o.CAFile);if e!=nil{return e}}
   c:=protectedworker.Config{CAPEM:ca,Origin:o.Address,OriginID:o.OriginID,Worker:o.Worker,Credential:o.Credential,
    Executable:settings.Executable,WorkDir:settings.WorkDir,SpoolDir:settings.SpoolDir,Cache:settings.Cache,
-   ParentEnv:env,Contain:true,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,HeartbeatInterval:heartbeat}
+   ParentEnv:env,Contain:true,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,BulkTimeout:bulk,HeartbeatInterval:heartbeat}
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
   origins=append(origins,c)
  }

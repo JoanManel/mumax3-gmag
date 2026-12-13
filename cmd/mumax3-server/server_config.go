@@ -41,6 +41,7 @@ var originFields = map[string]originField{
 	"Certificate": {"protected-origin-cert", "path", true},
 	"Key": {"protected-origin-key", "path", true},
 	"IOTimeout": {"protected-origin-io-timeout", "duration", true},
+ "BulkTimeout": {"protected-origin-bulk-timeout", "duration", true},
 }
 
 func absoluteOrCommand(path string) bool {

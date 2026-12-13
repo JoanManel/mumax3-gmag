@@ -102,9 +102,10 @@ func(s Store) copyForPublication(dest *os.Root,temp string,r origingrant.Record)
 	e=fs.WalkDir(source.FS(),".",func(name string,d fs.DirEntry,err error)error{
 		if err!=nil{return err}
 		if name=="."{return nil}
-		if _,_,err=Scope(r.Job,"read",strings.TrimSuffix(r.Job,".mx3")+".out/"+name);err!=nil{return err}
+		if err=publicationPath(r.Job,name);err!=nil{return err}
 		info,err:=checkPath(source,name,false);if err!=nil{return err}
 		native:=filepath.FromSlash(name)
+		if name==provenanceName&&!info.Mode().IsRegular(){return ErrScope}
 		if info.IsDir(){return target.Mkdir(native,0700)}
 		if !info.Mode().IsRegular(){return ErrScope}
 		in,err:=source.Open(native);if err!=nil{return err}

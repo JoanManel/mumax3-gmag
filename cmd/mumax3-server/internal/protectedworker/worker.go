@@ -36,6 +36,7 @@ type Config struct {
 	Contain bool
 	CgroupRoot string
 	RequestTimeout, HeartbeatInterval time.Duration
+ BulkTimeout time.Duration // zero inherits RequestTimeout
 }
 
 type Result struct {
@@ -67,11 +68,15 @@ func validHex(s string,n int)bool{
 	return e==nil&&len(b)==n&&hex.EncodeToString(b)==s
 }
 
+func(c Config) bulkTimeout()time.Duration{
+ if c.BulkTimeout>0{return c.BulkTimeout};return c.RequestTimeout
+}
+
 func CheckConfig(cfg Config)error{
 	if _,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM);e!=nil{return e}else{tr.CloseIdleConnections()}
 	if !validHex(cfg.OriginID,16)||!validHex(cfg.Credential,32)||cfg.Worker==""||
 		strings.TrimSpace(cfg.Worker)!=cfg.Worker||strings.IndexFunc(cfg.Worker,unicode.IsControl)>=0||
-		cfg.RequestTimeout<=0||cfg.HeartbeatInterval<=0||!filepath.IsAbs(cfg.Executable)||
+		cfg.RequestTimeout<=0||cfg.BulkTimeout<0||(cfg.BulkTimeout!=0&&cfg.BulkTimeout<cfg.RequestTimeout)||cfg.HeartbeatInterval<=0||!filepath.IsAbs(cfg.Executable)||
 		!filepath.IsAbs(cfg.WorkDir)||!filepath.IsAbs(cfg.SpoolDir){
 		return errors.New("invalid protected worker configuration")
 	}
@@ -93,7 +98,14 @@ type client struct {
 	scheme string
 }
 
+// Copy the client, not the shared transport. Recovery observations continue
+// using their own bounded callContext client and never inherit this budget.
+func(c client) bulkClient()*http.Client{
+ h:=*c.http;h.Timeout=c.cfg.bulkTimeout();return &h
+}
+
 func(c client) call(route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
+ if route=="seal"||route=="publish"{c.http=c.bulkClient()}
  return c.callContext(context.Background(),route,req,exit,evidence...)
 }
 func(c client) callContext(ctx context.Context,route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
@@ -103,7 +115,7 @@ func(c client) callContext(ctx context.Context,route string,req origingrant.Requ
 	body,e:=json.Marshal(in)
 	if e!=nil{return origingrant.Record{},e}
 	// Grant/query have a smaller strict wire schema without ExitStatus.
-	if route=="grant"||route=="query"||route=="verify-publication"||route=="verify-pending-publication"{
+	if route=="grant"||route=="query"||route=="verify-publication"||route=="verify-pending-publication"||route=="verify-publication-large"||route=="verify-pending-publication-large"{
 		body,e=json.Marshal(origingrant.ClaimRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU})
 		if e!=nil{return origingrant.Record{},e}
 	}
@@ -190,14 +202,14 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	defer func(){if f!=nil{err=errors.Join(err,f.Sync(),f.Close())}}()
 	proxy,err:=attemptfs.Start(context.Background(),attemptfs.Config{
 		Origin:cfg.Origin,OriginID:cfg.OriginID,OperationID:token.OperationID,GPU:b.UUID,
-		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.RequestTimeout,CAPEM:cfg.CAPEM,
+		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.bulkTimeout(),CAPEM:cfg.CAPEM,
 	})
 	if err!=nil{return result,err}
 	proxyClosed:=false
 	closeProxy:=func()error{
 		if proxyClosed{return nil}
 		proxyClosed=true
-		ctx,cancel:=context.WithTimeout(context.Background(),cfg.RequestTimeout)
+		ctx,cancel:=context.WithTimeout(context.Background(),cfg.bulkTimeout())
 		defer cancel()
 		return proxy.Shutdown(ctx)
 	}
@@ -311,7 +323,7 @@ func(c client) uploadLog(req origingrant.Request,name string,size int64)error{
  r.Header.Set(attemptfs.OriginHeader,req.OriginID)
  r.Header.Set(attemptfs.OperationHeader,req.OperationID)
  r.Header.Set(attemptfs.GPUHeader,req.GPU)
- resp,e:=c.http.Do(r);if e!=nil{return e}
+ resp,e:=c.bulkClient().Do(r);if e!=nil{return e}
  defer resp.Body.Close()
  n,e:=io.Copy(io.Discard,io.LimitReader(resp.Body,8193))
  if e!=nil{return e}

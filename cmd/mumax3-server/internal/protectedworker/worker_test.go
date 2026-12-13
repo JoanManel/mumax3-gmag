@@ -155,3 +155,12 @@ func TestProxyErrorDespiteZeroExit(t *testing.T){
 		t.Fatal(res,e,state,terminal.Load())
 	}
 }
+
+func TestBulkClientKeepsControlBudget(t *testing.T){
+ cfg:=Config{RequestTimeout:time.Second,BulkTimeout:10*time.Minute}
+ original:=&http.Client{Timeout:cfg.RequestTimeout}
+ c:=client{cfg:cfg,http:original}
+ if c.bulkClient().Timeout!=cfg.BulkTimeout||original.Timeout!=cfg.RequestTimeout{t.Fatal("shared client modified")}
+ c.cfg.BulkTimeout=0
+ if c.bulkClient().Timeout!=cfg.RequestTimeout{t.Fatal("inheritance failed")}
+}

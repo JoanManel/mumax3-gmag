@@ -39,3 +39,13 @@ Phases 2 and 3 are the next development priorities. UI work must not bypass reco
 The original v0.1 design and development-slice documents are historical engineering evidence. The v1.0–v1.2 local-control contract and its conformance document supersede earlier statements that grant is not available or that managed manual controls are allowed. The old combined legacy invocation is retained for compatibility, not the protected standalone mode. Physical validation, operational migration and recovery are still open.
 
 Phase 2 candidate implementation is stacked in PR #6. R5 covers detached evidence integrity and migration decision gates; joint managed recovery, full restoration and physical acceptance remain open. Proceed with phase 3 scientific compatibility without weakening those gates.
+
+Phase 3 S1: explicit per-job auxiliary dependencies and private frozen input snapshot, see [scientific inputs](scientific-inputs.md). No engine change; publication provenance and real engine/large-output acceptance remain open.
+
+Phase 3 S2 candidate: publication-bound input inventory through the existing output manifest and receipt. Historical publications remain unchanged; no full scientific reproducibility claim. See scientific-inputs.md.
+
+Phase 3 S3a: optional separate authenticated bulk request budget and independent ledger heartbeat; S3b large-output recovery verification and stress validation remain open. See [large results](scientific-large-results.md).
+
+S3b candidate: explicitly requested large verification and recovery using enrolled BulkTimeout; original fast diagnostic bounds unchanged. See scientific-large-results.md. Native and physical acceptance remain separate.
+
+S4 candidate: actual upstream format decoding through protected transport, reproducible phase-7 scientific fixture and comparator. Direct os.Open CSV limitation documented; real cross-OS CUDA tests remain phase 7. See [scientific compatibility](scientific-compatibility.md). Next phase: UI, preserving the approved single-column user job history and standalone-only allocation controls.

@@ -320,3 +320,18 @@ R3c2a checkpoint fb3d3bd4b93e7a67aa3889bc8348214388f87970 passed CI 49158800191.
 
 ## R5 candidate
 Adds exclusive detached evidence manifest creation and read-only inventory verification; documents migration/restore gates. No live backup copy, restore, authority reset, GPUadmin or production changes. R4 and R5 native candidate acceptance tracked in CI. See recovery-backup-migration.md.
+
+## S1 scientific input candidate
+R5 checkpoint 6b20b85e158c2c54bde317cab5c61bfd714e13b9 passed CI 49159895871. New branch for phase 3: explicit per-job input declaration and frozen input snapshot, independent of output manifest. No engine or external contract change. See scientific-inputs.md; candidate native tests required.
+
+## S2 provenance candidate
+S1 checkpoint cc46c2724dc9ad370a62287c79e7bf5313d6daa4 passed native CI 49161278979. S2 verifies frozen inputs before sealing and includes origin-owned provenance in the existing output manifest; no schema, receipt encoding, engine or GPUadmin change. Old publications retain their original manifest. Candidate validation required.
+
+## S3a separate bulk budgets candidate
+S2 checkpoint a0f5f25b15033d7282415db6c673eb6d8d362c2c passed native CI 49161937440. Optional BulkTimeout on worker and protected origin separates long transfers and seal/publication from ordinary requests. Heartbeats no longer queue behind attempt file locks; ledger still requires active state. No permission/engine/schema change. Native candidate validation required. Large explicit recovery verification remains S3b.
+
+## S3b large recovery candidate
+S3a checkpoint 63eff16900181e8ff736796683f06fb1a71251b3 passed both native jobs in CI 49164016579; operator accepted S3a. S3b adds explicit opt-in large publication replay/reconciliation, using configured bulk timeout and bounded aggregate verification. Small diagnostics unchanged. No engine/schema/authority changes. Candidate tests required.
+
+## S4 scientific compatibility candidate
+Adds public upstream OVF/PNG transport and decoder checks to native hosted origin tests and a deterministic phase-7 fixture generator/comparator. FunctionFromDatafile uses os.Open; no remote CSV support claimed and no engine modification. No real CUDA or mixed-host execution. S3b and S4 native acceptance tracked separately. See scientific-compatibility.md. Next: phase 4 UI after native candidate acceptance.
