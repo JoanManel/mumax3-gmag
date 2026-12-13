@@ -26,7 +26,7 @@ func (m *DurableManager) wirePermission(raw []byte) ([]byte, error) {
 	if err := m.checkContinuityLocked(); err != nil {
 		return nil, err
 	}
-	if m.recovery || m.store.version < 4 || m.store.enrollment == nil {
+	if m.quiescing || m.recovery || m.store.version < 4 || m.store.enrollment == nil {
 		return nil, ErrBlocked
 	}
 	e := m.store.enrollment

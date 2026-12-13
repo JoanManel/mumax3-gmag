@@ -16,9 +16,10 @@ type DurableStatus struct {
 	Status
 	Healthy          bool
 	RecoveryRequired bool
+	quiescing        bool
 }
 
-func (s DurableStatus) Eligible() bool        { return s.Healthy && s.Status.Eligible() }
+func (s DurableStatus) Eligible() bool        { return s.Healthy && !s.quiescing && s.Status.Eligible() }
 func (s DurableStatus) Drained() bool         { return s.Healthy && s.Status.Drained() }
 func (s DurableStatus) externalDrained() bool { return s.Healthy && s.Status.externalDrained() }
 
@@ -34,6 +35,7 @@ type DurableManager struct {
 	recovery        bool
 	fault           error
 	closed          bool
+	quiescing       bool
 }
 
 func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersistence, err) }
@@ -285,21 +287,35 @@ func (m *DurableManager) snapshotLocked() []DurableStatus {
 	states := m.core.Snapshot()
 	result := make([]DurableStatus, 0, len(states))
 	for _, s := range states {
-		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery})
+		result = append(result, DurableStatus{Status: s, Healthy: !m.closed && m.fault == nil && !m.recovery, RecoveryRequired: m.recovery, quiescing: m.quiescing})
 	}
 	return result
 }
 
 func (m *DurableManager) SetEnabled(uuid string, enabled bool) error {
-	return m.apply(func(c *Manager) error { return c.SetEnabled(uuid, enabled) })
+	return m.apply(func(c *Manager) error {
+		if m.quiescing {
+			return ErrBlocked
+		}
+		return c.SetEnabled(uuid, enabled)
+	})
 }
 
 func (m *DurableManager) DrainAll() error {
-	return m.apply(func(c *Manager) error { c.DrainAll(); return nil })
+	return m.apply(func(c *Manager) error {
+		if m.quiescing {
+			return ErrBlocked
+		}
+		c.DrainAll()
+		return nil
+	})
 }
 func (m *DurableManager) BeginClaim(uuid, peer string) (Token, error) {
 	var token Token
 	err := m.apply(func(c *Manager) error {
+		if m.quiescing {
+			return ErrBlocked
+		}
 		var err error
 		token, err = c.BeginClaim(uuid, peer)
 		return err
@@ -323,6 +339,21 @@ func (m *DurableManager) Complete(t Token) error {
 }
 func (m *DurableManager) MarkUncertain(t Token, diagnostic string) error {
 	return m.apply(func(c *Manager) error { return c.MarkUncertain(t, diagnostic) })
+}
+
+// Quiesce closes new admissions and control mutations for the protected
+// runtime epoch. This is not a manual or external permission change. Accepted
+// tokens retain the existing completion path; no claim can pass the returned
+// barrier. The durable running witness covers a crash before clean close.
+// The caller must stop listeners and join the worker loop before Close.
+func (m *DurableManager) Quiesce() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.store.version != 5 {
+		return ErrBlocked
+	}
+	m.quiescing = true
+	return m.checkContinuityLocked()
 }
 
 func (m *DurableManager) Close() error {
@@ -360,6 +391,9 @@ var ErrRevision = errors.New("stale GPU state revision")
 func (m *DurableManager) PermissionAt(revision int64, uuid string, enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.quiescing {
+		return ErrBlocked
+	}
 	if m.revision != revision {
 		return ErrRevision
 	}
@@ -368,6 +402,9 @@ func (m *DurableManager) PermissionAt(revision int64, uuid string, enabled bool)
 func (m *DurableManager) DrainAt(revision int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.quiescing {
+		return ErrBlocked
+	}
 	if m.revision != revision {
 		return ErrRevision
 	}
