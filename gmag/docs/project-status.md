@@ -311,3 +311,6 @@ R3a exact checkpoint f32189069f5fe6fbb6f2163883cb030f3dac5d27 passed CI 49156529
 
 ## R3c1 standalone interrupted-epoch candidate
 Individual evidenced reconciliation may proceed under the standalone global recovery fence while preserving native intent; no admission/drain acknowledged until an explicit, audited all-GPU deny-and-clear transaction after all tokens resolved. Rechecks exclusive lock and full persisted state. No schema, managed continuity or external protocol change. Standalone original un-restored state assumption remains; no physical release claim. Managed recovery and atomic audit design remain separate. R3b CI 49157037865 and R3c1 candidate validation tracked separately.
+
+## R3c2a managed recovery inspection candidate
+R3b (19e4c613a788e74c2e425157545f94a2e0810b28, CI 49157037865) and R3c1 (a15df11132043a3141f2b575a5708dd626c949ea, CI 49157325387) passed. Adds exclusive read-only original managed-state inspection, exact configured enrollment/ledger and physical DB identity/witness comparison, private comparison report. No new runtime authority, GPU probe, status bypass, permission, checkpoint or schema mutation. Running checkpoint cannot exclude in-epoch rollback; R3c2b mutating recovery requires joint GPUadmin agreement. See reconciliation.md. Native candidate validation required. R4 can progress independently.
