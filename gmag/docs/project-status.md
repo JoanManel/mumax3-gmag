@@ -332,3 +332,6 @@ S2 checkpoint a0f5f25b15033d7282415db6c673eb6d8d362c2c passed native CI 49161937
 
 ## S3b large recovery candidate
 S3a checkpoint 63eff16900181e8ff736796683f06fb1a71251b3 passed both native jobs in CI 49164016579; operator accepted S3a. S3b adds explicit opt-in large publication replay/reconciliation, using configured bulk timeout and bounded aggregate verification. Small diagnostics unchanged. No engine/schema/authority changes. Candidate tests required.
+
+## S4 scientific compatibility candidate
+Adds public upstream OVF/PNG transport and decoder checks to native hosted origin tests and a deterministic phase-7 fixture generator/comparator. FunctionFromDatafile uses os.Open; no remote CSV support claimed and no engine modification. No real CUDA or mixed-host execution. S3b and S4 native acceptance tracked separately. See scientific-compatibility.md. Next: phase 4 UI after native candidate acceptance.

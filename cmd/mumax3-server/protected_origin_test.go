@@ -140,7 +140,8 @@ func TestHostedProtectedOrigin(t *testing.T){
 	defer cancel()
 	aux:=filepath.Join(root,"user","nested","initial.ovf")
  if e=os.WriteFile(aux,[]byte("synthetic auxiliary"),0600);e!=nil{t.Fatal(e)}
- if e=os.WriteFile(filepath.Join(root,"user","nested","c.mx3.inputs.json"),[]byte(`{"Files":["initial.ovf"]}`),0600);e!=nil{t.Fatal(e)}
+ copyScientificFixtures(t,filepath.Join(root,"user","nested"))
+ if e=os.WriteFile(filepath.Join(root,"user","nested","c.mx3.inputs.json"),[]byte(`{"Files":["initial.ovf","fixture.ovf","fixture.png"]}`),0600);e!=nil{t.Fatal(e)}
  proxy,e:=attemptfs.Start(ctx,cfg)
 	if e!=nil{t.Fatal(e)}
 	defer proxy.Shutdown(context.Background())
@@ -151,6 +152,7 @@ func TestHostedProtectedOrigin(t *testing.T){
 	if e=os.WriteFile(aux,[]byte("edited after preparation"),0600);e!=nil{t.Fatal(e)}
  httpfs.SetWD(strings.TrimSuffix(input,"c.mx3"))
  data,e=httpfs.Read("initial.ovf")
+ checkScientificFormats(t,filepath.Join(root,"user","nested"))
  httpfs.SetWD("")
  if e!=nil||string(data)!="synthetic auxiliary"{t.Fatal("relative frozen input",string(data),e)}
  output:=strings.TrimSuffix(input,".mx3")+".out"
