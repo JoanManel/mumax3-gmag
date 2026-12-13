@@ -93,6 +93,7 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         self.probe.chmod(0o700); self.sim.chmod(0o700)
         self.probe_log = root/'simulator.log'
         self.config = {
+            'Mode': 'managed',
             'Database': str(self.db), 'NvidiaSMI': str(self.probe), 'Executable': str(self.sim),
             'WorkDir': str(root/'work'), 'SpoolDir': str(root/'spool'), 'CgroupRoot': '/sys/fs/cgroup',
             'Listen': f'127.0.0.1:{self.admin}', 'AdminToken': self.admin_token, 'UUIDs': [GPU],
@@ -223,6 +224,73 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         require(self.status()['profiles'][0]['permissions'][0]['effective_allowed'] is True, 'reverse grant failed')
         self.stop()
 
+    def check_rejected_mode_changes(self):
+        marker = self.marker.read_bytes()
+        original = self.config.copy()
+        for altered in (
+            original | {'Mode': 'standalone'},
+            {k: v for k, v in original.items() if k != 'Mode'},
+            {k: v for k, v in original.items() if k != 'Coordination'},
+            {k: v for k, v in (original | {'Mode': 'standalone'}).items()
+             if k not in ('Coordination', 'Environment')},
+        ):
+            self.config_path.write_bytes(compact(altered))
+            result = subprocess.run(self.args(), cwd=self.root, capture_output=True, timeout=15)
+            require(result.returncode != 0, 'managed configuration fallback accepted')
+            require(self.marker.read_bytes() == marker, 'failed mode change altered witness')
+        self.config_path.write_bytes(compact(original))
+
+    def exercise_standalone(self):
+        # No GPUadmin credential, enrollment, endpoint or process is required.
+        second = 'GPU-00000000-0000-0000-0000-000000000002'
+        self.config['Mode'] = 'standalone'
+        self.config.pop('Coordination')
+        self.config.pop('Environment')
+        self.config['UUIDs'] = [GPU, second]
+        # Standalone inherits a synthetic environment. The fake simulator
+        # records initialization probes only and never performs a calculation.
+        self.probe.write_text(f"#!/bin/sh\nprintf '%s\\\n' '{GPU}' '{second}'\n", encoding='ascii')
+        self.sim.write_text(f"#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = '-test' ] && [ \"$2\" = '-gpu=0' ] || exit 92\nprintf 'initialization-only\\\n' >> '{self.probe_log}'\n", encoding='ascii')
+        self.config_path.write_bytes(compact(self.config))
+        result = subprocess.run(self.args(True), cwd=self.root, capture_output=True, timeout=30)
+        require(result.returncode == 0, 'standalone initialization failed: '+result.stderr.decode(errors='replace')[-1000:])
+        require(self.probe_log.read_text() == 'initialization-only\n'*2, 'standalone probe count')
+        require(not self.marker.exists(), 'standalone created a managed witness')
+        self.proc = subprocess.Popen(self.args(), cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def status():
+            return json.loads(expect(call(self.admin, self.admin_token, 'GET', '/control/v1/status'), 200))
+        deadline = time.monotonic()+15
+        while time.monotonic() < deadline:
+            require(self.proc.poll() is None, 'standalone process exited')
+            try:
+                first = status()
+                break
+            except OSError:
+                time.sleep(.05)
+        else:
+            raise AssertionError('standalone process not ready')
+        require(first['ManualReadOnly'] is False and len(first['GPUs']) == 2, 'standalone mode or GPU inventory mismatch')
+        require(all(not g['Enabled'] and not g['Eligible'] for g in first['GPUs']), 'standalone initial permission')
+        expect(call(self.admin, self.token, 'GET', '/control/v1/status'), 401)
+        def set_gpu(gpu, enabled):
+            current = status()
+            return json.loads(expect(call(self.admin, self.admin_token, 'POST', '/control/v1/permission',
+                {'Session': current['Session'], 'Revision': current['Revision'], 'UUID': gpu, 'Enabled': enabled}), 200))
+        set_gpu(GPU, True)
+        both = set_gpu(second, True)
+        require(all(g['Eligible'] for g in both['GPUs']), 'standalone enable failed')
+        one = set_gpu(GPU, False)
+        require(one['GPUs'][0]['Drained'] and one['GPUs'][1]['Eligible'], 'standalone independent disable failed')
+        require(set_gpu(GPU, True)['GPUs'][0]['Eligible'], 'standalone re-enable failed')
+        set_gpu(GPU, False)
+        set_gpu(second, False)
+        p = self.proc
+        p.terminate()
+        _, err = p.communicate(timeout=15)
+        self.proc = None
+        require(p.returncode == 0, 'standalone shutdown failed: '+err.decode(errors='replace')[-1000:])
+        require(self.probe_log.read_text() == 'initialization-only\n'*2, 'unexpected standalone simulator execution')
+
     def exercise(self):
         self.initialize()
         initial = self.start(); self.assert_drained(initial, True)
@@ -249,6 +317,7 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         require(restarted['recipient_lineage'] == s['recipient_lineage'] and restarted['control_revision'] == r['new_control_revision'], 'restart changed durable identity/revision')
         require(expect(call(self.coord, self.token, 'GET', lookup), 200) == receipt, 'restart lost receipt')
         self.stop()
+        self.check_rejected_mode_changes()
         marker = self.marker.read_bytes()
         self.config['Coordination']['Access'][0]['Grant'] = True
         self.config_path.write_bytes(compact(self.config))
@@ -280,6 +349,11 @@ def main():
         try: f.exercise_grant()
         finally: f.close()
     print('PASS: managed grant process, manual mutation rejection, grant/deny/regrant, clean granted restart and immutable replay; synthetic GPU only')
+    with tempfile.TemporaryDirectory(prefix='gmag-standalone-') as name:
+        f = Fixture(pathlib.Path(name).resolve(), server)
+        try: f.exercise_standalone()
+        finally: f.close()
+    print('PASS: explicit standalone process, two synthetic GPUs, independent manual disable and re-enable, no GPUadmin enrollment')
 
 
 if __name__ == '__main__':
