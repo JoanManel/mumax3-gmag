@@ -206,3 +206,40 @@ func TestObserveCompletedReadOnly(t *testing.T){
  current,found,e:=l.Lookup(r.Request);if e!=nil||!found||current!=r{t.Fatal(current,e)}
  after,e=os.ReadFile(db);if e!=nil||string(before)!=string(after){t.Fatal("ledger modified",e)}
 }
+
+func TestPendingPublicationObservationPreservesEvidence(t *testing.T){
+ for _,kind:=range []string{"sealed","installing","complete-copy","renamed","partial","both","bad-log","bad-metadata"}{
+  t.Run(kind,func(t *testing.T){
+   s,l,r,db:=publicationFixture(t,0)
+   parentPath:=filepath.Join(s.InputRoot,"user","nested")
+   temp:=".gmag-install-"+op+".out"
+   parent,e:=os.OpenRoot(parentPath);if e!=nil{t.Fatal(e)};defer parent.Close()
+   if kind!="sealed"&&kind!="bad-log"{r,e=l.BeginPublication(r.Request,r.Job,r.Manifest);if e!=nil{t.Fatal(e)}}
+   switch kind{
+   case "complete-copy","renamed","both","bad-metadata":
+    if e=s.copyForPublication(parent,temp,r);e!=nil{t.Fatal(e)}
+    if kind=="renamed"{if e=installNoReplace(filepath.Join(parentPath,temp),filepath.Join(parentPath,"job.out"));e!=nil{t.Fatal(e)}}
+    if kind=="both"{if e=parent.Mkdir("job.out",0700);e!=nil{t.Fatal(e)}}
+    if kind=="bad-metadata"{if e=os.WriteFile(filepath.Join(parentPath,temp,"duration"),[]byte("altered"),0600);e!=nil{t.Fatal(e)}}
+   case "partial":
+    if e=parent.Mkdir(temp,0700);e!=nil{t.Fatal(e)}
+    if e=os.WriteFile(filepath.Join(parentPath,temp,"sentinel"),[]byte("preserve"),0600);e!=nil{t.Fatal(e)}
+   case "bad-log":
+    if e=os.WriteFile(filepath.Join(s.StageRoot,op+".stdout"),[]byte("partial"),0600);e!=nil{t.Fatal(e)}
+   }
+   before,e:=os.ReadFile(db);if e!=nil{t.Fatal(e)}
+   names,e:=os.ReadDir(parentPath);if e!=nil{t.Fatal(e)}
+   e=s.ObservePendingPublication(context.Background(),r)
+   eligible:=kind=="sealed"||kind=="installing"||kind=="complete-copy"||kind=="renamed"
+   if (e==nil)!=eligible{t.Fatal(kind,e)}
+   after,e:=os.ReadFile(db);if e!=nil||string(before)!=string(after){t.Fatal("observation changed ledger",e)}
+   now,e:=os.ReadDir(parentPath);if e!=nil||len(names)!=len(now){t.Fatal("observation changed destination",e)}
+   if kind=="partial"{b,e:=os.ReadFile(filepath.Join(parentPath,temp,"sentinel"));if e!=nil||string(b)!="preserve"{t.Fatal("partial evidence changed",e)}}
+   if eligible{
+    complete,e:=s.Publish(l,r);if e!=nil||complete.State!=origingrant.Completed{t.Fatal(complete,e)}
+    if e=s.ObservePendingPublication(context.Background(),complete);e==nil{t.Fatal("completed accepted as pending")}
+    if e=s.ObserveCompleted(context.Background(),complete);e!=nil{t.Fatal(e)}
+   }
+  })
+ }
+}

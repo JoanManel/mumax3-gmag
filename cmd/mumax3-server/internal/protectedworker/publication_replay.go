@@ -4,6 +4,7 @@ import (
  "context"
  "encoding/json"
  "reflect"
+ "os"
  "strconv"
  "time"
 
@@ -80,6 +81,7 @@ func (i *RecoveryInspector) ReplayPublication(ctx context.Context,uuid,op string
  if e=writeContainment(i.spool,name,intent);e!=nil{
   // Explicit retry only, with freshly verified source and the same intent.
   // Never replace a partial, malformed or conflicting audit.
+  if !os.IsExist(e){out.Result="audit_unavailable_or_conflicting";return}
   existing,status:=readCanonicalEvidence[publicationReplayIntent](root,name)
   if status!="parsed"||!reflect.DeepEqual(existing,intent){out.Result="audit_unavailable_or_conflicting";return}
  }

@@ -134,7 +134,7 @@ func TestReconcileDeniedRequiresLocalSessionAndNoCallerProof(t *testing.T){
  secret:=strings.Repeat("a",64)
  h,e:=NewWithRecovery(m,"127.0.0.1:12345",secret,t.TempDir(),nil);if e!=nil{t.Fatal(e)}
  body:=map[string]any{"UUID":"GPU-a","OperationID":strings.Repeat("b",32),"Session":h.session,"Revision":"0"}
- for _,route:=range []string{"reconcile-denied-preview","reconcile-denied-commit","reconcile-completed-preview","reconcile-completed-commit"}{
+ for _,route:=range []string{"reconcile-denied-preview","reconcile-denied-commit","reconcile-completed-preview","reconcile-completed-commit","replay-publication-preview","replay-publication-commit"}{
   call:=func(method,token string,want int){
    t.Helper()
    b,_:=json.Marshal(body)
