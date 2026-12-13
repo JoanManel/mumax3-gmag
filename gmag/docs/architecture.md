@@ -1,13 +1,13 @@
 # Architecture — GMAG MuMax-server
 
-Status: initial proposal, 2026-12-11. Upstream baseline: 6e5c98bb66735e09d35f28145f337755c0893e79. Objective: manual control and eventual external coordination of GPU resources without replacing the simulation engine or distributed scheduler.
+Status: initial proposal, 2026-12-11; project boundary clarified 2026-12-13. See project-status.md for implementation evidence. Upstream baseline: 6e5c98bb66735e09d35f28145f337755c0893e79. Objective: manual control and eventual external coordination of GPU resources without replacing the simulation engine or distributed scheduler.
 
 ## Boundaries
 - Upstream MuMax3: numerical simulation and CUDA; retain the existing executable and its CLI.
 - MuMax-server: queue, file service, peers, fair-share, watchdog and processes. The compute service is independent of GPU availability.
 - Local GPU manager (new, Go): inventory, admission authorization, activity, uncertainty, persistence and transitions. It is the authority for local server job claims, not a physical reservation against unrelated applications.
 - API and web interface (new): status queries and authenticated change requests, using the same contract. An external coordinator is optional and not required for operation.
-- General GMAG coordinator: separate project, proposed in Python. Do not duplicate OCR or MuMax schedulers. Do not introduce OCR dependencies into this fork.
+- External resource administration (GPUadmin): independent project with a master and a host-local GPU agent. The master decides desired allocations and priorities; only the host-local agent consumes the native MuMax control interface through an adapter. Neither replaces the distributed MuMax scheduler. Do not introduce OCR or other client dependencies into this fork.
 
 ## Reviewed upstream code
 `compute.go`: DetectGPUs probes ordinals using -test; RunComputeService places indices in an idle channel, takes a GPU before WaitForJob, and returns it to the channel in defer. WaitForJob periodically calls FindJob; FindJob invokes remote GiveJob. NewProcess creates the directory and stdout through httpfs and invokes the external simulator. Process.Run writes liveness, results and fair-share information. UpdateJob refreshes the queue.
@@ -23,3 +23,8 @@ Do not reuse Kill for draining (it terminates the process). Do not alter fair-sh
 
 ## Initially out of scope
 Power and temperature control, multiple simulations per GPU, concurrent inference, forced termination, global orchestration, CUDA changes, or wholesale RPC/watchdog replacement without justification. Physical monitoring and safety controls are independent. A GPU idle from the server's perspective is not necessarily physically free.
+
+## External integration boundary (2026-12-13)
+The fork owns admission by physical GPU UUID, manual and external permission, accepted work, publication, logical drain, durable receipts and explicit recovery. GPUadmin owns host-wide physical inventory and verification, resource reservations, transitions between unrelated applications and global policy. A logical drain is necessary but not sufficient evidence for physical release. Ordinary standalone operation remains available when managed mode is not explicitly configured. In managed mode both manual and external permissions must permit a new claim; removing either does not terminate accepted work. Queue, peer and file services remain independent of GPU admission.
+
+The G0.3 v1 shared protocol remains the compatibility baseline. A future general local-agent/client boundary is under review in GPUadmin; no new wire format, credential delegation, enrollment or migration is approved by this clarification. Do not duplicate the external adapter or scheduler in the fork. See [external permission](external-permission.md) for the current deny-only runtime and grant acceptance gates.

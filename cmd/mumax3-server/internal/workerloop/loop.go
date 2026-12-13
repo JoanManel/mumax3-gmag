@@ -43,6 +43,29 @@ func(l *Loop) eligible(uuid string)bool{
 // Serve joins every accepted attempt on shutdown. The caller must close
 // admission (DrainAll) before cancellation for a durable drain boundary.
 func(l *Loop) Serve(ctx context.Context){
+ l.serve(ctx,nil)
+}
+
+// ServeGuarded verifies the actual effective configuration before an attempt.
+// A mismatch fences the shared authority before cancelling other loops. The
+// guard is not an admission authority: BeginClaim still arbitrates every race.
+func(l *Loop) ServeGuarded(ctx context.Context,verify func()error,fence func()error)error{
+ if verify==nil||fence==nil{return errors.New("managed guard and fence required")}
+ ctx,cancel:=context.WithCancel(ctx)
+ defer cancel()
+ var once sync.Once
+ var failure error
+ l.serve(ctx,func()bool{
+  if err:=verify();err!=nil{
+   once.Do(func(){failure=errors.Join(err,fence());cancel()})
+   return false
+  }
+  return ctx.Err()==nil
+ })
+ return failure
+}
+
+func(l *Loop) serve(ctx context.Context,guard func()bool){
  var wg sync.WaitGroup
  for _,b:=range l.bindings{
   wg.Add(1)
@@ -57,6 +80,8 @@ func(l *Loop) Serve(ctx context.Context){
      // Preflight is not a claim. Recheck cancellation and let BeginClaim
      // enforce permission after the readiness request.
      if l.ready(cfg,b)==nil&&ctx.Err()==nil{
+      if guard!=nil&&!guard(){return}
+      if ctx.Err()!=nil{return}
       _,_=l.run(l.manager,b,cfg)
      }
     }
