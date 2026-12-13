@@ -14,6 +14,9 @@ func (m *DurableManager) coordinationGateLocked() error {
 	if err := m.checkContinuityLocked(); err != nil {
 		return err
 	}
+	if err := m.checkConfigLocked(); err != nil {
+		return err
+	}
 	if m.quiescing || m.recovery || m.store.version != 5 || m.store.enrollment == nil || m.store.enrollment.control == nil {
 		return ErrBlocked
 	}
