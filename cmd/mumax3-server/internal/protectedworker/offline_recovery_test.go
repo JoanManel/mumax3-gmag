@@ -21,7 +21,8 @@ func TestOfflineArtifactInspectionWithoutAuthority(t *testing.T){
  db:=filepath.Join(dir,"worker.sqlite3")
  spool:=filepath.Join(dir,"spool")
  if e:=os.Mkdir(spool,0700);e!=nil{t.Fatal(e)}
- m,e:=gpucontrol.Initialize(db,[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
+ source:=filepath.Join(t.TempDir(),"source.db")
+ m,e:=gpucontrol.Initialize(source,[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
  if e!=nil{t.Fatal(e)}
  peer:=peerDescriptor{Protocol:"protected-v1",Address:"127.0.0.1:8123",OriginID:strings.Repeat("1",32),Worker:"private-worker",Scheme:"http"}
  raw,_:=json.Marshal(peer)
@@ -35,6 +36,8 @@ func TestOfflineArtifactInspectionWithoutAuthority(t *testing.T){
  if e=m.Finish(tok);e!=nil{t.Fatal(e)}
  if e=m.MarkUncertain(tok,"lost response");e!=nil{t.Fatal(e)}
  if e=m.Close();e!=nil{t.Fatal(e)}
+ copied,e:=os.ReadFile(source);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(db,copied,0600);e!=nil{t.Fatal(e)}
  op:=tok.OperationID
  log:=[]byte("private log")
  h:=sha256.Sum256(log)
