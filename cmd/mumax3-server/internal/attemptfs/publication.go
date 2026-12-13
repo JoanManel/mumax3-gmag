@@ -148,11 +148,7 @@ func verifyPublicationBudget(parent *os.Root,name string,r origingrant.Record,bu
 	if !info.IsDir(){return ErrScope}
 	root,e:=parent.OpenRoot(name);if e!=nil{return e}
 	defer root.Close()
-	metadata:=[]struct{name string;data []byte}{
-  {"exitstatus",[]byte(strconv.Itoa(r.ExitStatus))},
-  {receiptName,receipt(r)},
- }
- if budget!=nil{metadata=publicationMetadata(r)}
+	metadata:=publicationMetadata(r)
  for _,meta:=range metadata{
 		info,e:=checkPath(root,meta.name,false)
 		if e!=nil{return e}

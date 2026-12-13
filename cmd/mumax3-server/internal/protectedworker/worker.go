@@ -103,7 +103,7 @@ func(c client) callContext(ctx context.Context,route string,req origingrant.Requ
 	body,e:=json.Marshal(in)
 	if e!=nil{return origingrant.Record{},e}
 	// Grant/query have a smaller strict wire schema without ExitStatus.
-	if route=="grant"||route=="query"||route=="verify-publication"{
+	if route=="grant"||route=="query"||route=="verify-publication"||route=="verify-pending-publication"{
 		body,e=json.Marshal(origingrant.ClaimRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU})
 		if e!=nil{return origingrant.Record{},e}
 	}

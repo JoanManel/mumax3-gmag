@@ -213,7 +213,7 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
@@ -223,7 +223,7 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveFile(w,r,worker);return
 	}
-	if r.URL.Path=="/gmag/v1/verify-publication"{
+	if r.URL.Path=="/gmag/v1/verify-publication"||r.URL.Path=="/gmag/v1/verify-pending-publication"{
   if admin{http.Error(w,"worker credential required",403);return}
   p.observePublication(w,r,worker);return
  }
@@ -397,7 +397,8 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
   req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
   rec,found,e:=p.ledger.Lookup(req)
   if e!=nil{p.replyError(w,e);return}
-  if !found||rec.State!=origingrant.Completed{http.Error(w,"completed grant required",409);return}
+  pending:=r.URL.Path=="/gmag/v1/verify-pending-publication"
+  if !found||(!pending&&rec.State!=origingrant.Completed)||(pending&&rec.State!=origingrant.Sealed&&rec.State!=origingrant.Installing){http.Error(w,"publication state not eligible",409);return}
   if !p.observation.TryLock(){http.Error(w,"observation busy",503);return}
   defer p.observation.Unlock()
   v,_:=p.fileLocks.LoadOrStore(req.OperationID,&sync.Mutex{})
@@ -408,7 +409,8 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
   if e!=nil{p.replyError(w,e);return}
   if !found||current!=rec{http.Error(w,"record changed",409);return}
   ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
-  if e=p.files.ObserveCompleted(ctx,rec);e!=nil{http.Error(w,"publication not verified",503);return}
+  if pending{e=p.files.ObservePendingPublication(ctx,rec)}else{e=p.files.ObserveCompleted(ctx,rec)}
+  if e!=nil{http.Error(w,"publication not verified",503);return}
   current,found,e=p.ledger.Lookup(req)
   if e!=nil{p.replyError(w,e);return}
   if !found||current!=rec||ctx.Err()!=nil{http.Error(w,"observation invalidated",503);return}
