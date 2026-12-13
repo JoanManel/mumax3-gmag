@@ -157,5 +157,5 @@ func inspectSpoolArtifacts(ctx context.Context,root *os.Root,before gpucontrol.R
  }
  out.Result="incomplete_or_inconsistent"
  if out.Log=="matches_report"&&out.CrossCheck=="matches_report"{out.Result="local_artifacts_consistent"}
- return
+ return out
 }

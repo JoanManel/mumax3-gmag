@@ -75,6 +75,8 @@ func TestOfflineRecoveryManagedCheckpoint(t *testing.T){
  snapshotFile(t,o.Marker,marker)
  r,e=InspectOfflineRecovery(dir);require(t,e)
  if !r.ControllerDirty||r.Witness!="running_checkpoint_recorded"||r.CheckpointDigest!="differs_from_snapshot"{t.Fatal(r)}
+ s:=r.EvidenceSnapshot()
+ if !s.Managed||!s.RecoveryRequired||!validID(s.StoreID)||!validID(s.RunningCheckpointID){t.Fatal("invalid detached lineage")}
  require(t,rt.Close())
 }
 
