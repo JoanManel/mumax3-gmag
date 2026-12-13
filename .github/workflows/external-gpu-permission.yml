@@ -1,7 +1,7 @@
 name: External GPU permission validation
 'on':
   push:
-    branches: [gmag/external-gpu-permission]
+    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1]
 permissions:
   contents: read
 jobs:
@@ -36,7 +36,7 @@ jobs:
           python gmag/tests/sqlite-schema/test_schema_v3.py
           python gmag/tests/sqlite-schema/test_schema_v4.py
           python gmag/tests/sqlite-schema/test_schema_v5.py
-          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/workerloop ./cmd/mumax3-server/internal/protectedworker ./cmd/mumax3-server/internal/coordwire ./cmd/mumax3-server/internal/continuity
+          go test -mod=readonly -count=1 -v -timeout=120s ./cmd/mumax3-server/...
           go vet -mod=readonly ./cmd/mumax3-server/internal/gpucontrol ./cmd/mumax3-server/internal/controlhttp ./cmd/mumax3-server/internal/continuity
           go build -mod=readonly -o "$RUNNER_TEMP/server.exe" ./cmd/mumax3-server
       - name: Linux managed process wire test
@@ -60,7 +60,7 @@ jobs:
           install -m 600 gmag/tests/managed-process/test_managed_process.py "$bundle/test_managed_process.py"
           printf '%s\n' "$GITHUB_SHA" > "$bundle/COMMIT"
           (cd "$bundle" && sha256sum mumax3-server test_managed_process.py COMMIT > SHA256SUMS && sha256sum -c SHA256SUMS)
-      - name: Upload private Linux test bundle
+      - name: Upload synthetic Linux test bundle
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
