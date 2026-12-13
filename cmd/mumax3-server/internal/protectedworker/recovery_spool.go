@@ -74,7 +74,10 @@ func readCanonicalEvidence[T any](root *os.Root,name string)(T,string){
 }
 
 func checkEvidenceLog(ctx context.Context,root *os.Root,name string,expected origingrant.TerminalEvidence)string{
- f,initial,status:=openEvidence(root,name,maxEvidenceLog)
+ return checkEvidenceLogLimit(ctx,root,name,expected,maxEvidenceLog)
+}
+func checkEvidenceLogLimit(ctx context.Context,root *os.Root,name string,expected origingrant.TerminalEvidence,limit int64)string{
+ f,initial,status:=openEvidence(root,name,limit)
  if status!="opened"{return status}
  defer f.Close()
  if initial.Size()!=expected.LogBytes{return "mismatch"}
@@ -86,7 +89,7 @@ func checkEvidenceLog(ctx context.Context,root *os.Root,name string,expected ori
   n,e:=f.Read(buf)
   if n>0{
    total+=int64(n)
-   if total>maxEvidenceLog{return "oversized"}
+   if total>limit{return "oversized"}
    _,_=h.Write(buf[:n])
   }
   if e==io.EOF{break}

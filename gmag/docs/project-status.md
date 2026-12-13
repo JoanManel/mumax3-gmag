@@ -329,3 +329,6 @@ S1 checkpoint cc46c2724dc9ad370a62287c79e7bf5313d6daa4 passed native CI 49161278
 
 ## S3a separate bulk budgets candidate
 S2 checkpoint a0f5f25b15033d7282415db6c673eb6d8d362c2c passed native CI 49161937440. Optional BulkTimeout on worker and protected origin separates long transfers and seal/publication from ordinary requests. Heartbeats no longer queue behind attempt file locks; ledger still requires active state. No permission/engine/schema change. Native candidate validation required. Large explicit recovery verification remains S3b.
+
+## S3b large recovery candidate
+S3a checkpoint 63eff16900181e8ff736796683f06fb1a71251b3 passed both native jobs in CI 49164016579; operator accepted S3a. S3b adds explicit opt-in large publication replay/reconciliation, using configured bulk timeout and bounded aggregate verification. Small diagnostics unchanged. No engine/schema/authority changes. Candidate tests required.

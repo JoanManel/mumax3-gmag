@@ -54,7 +54,7 @@ type RecoveryInspector struct {
 func NewRecoveryInspector(m *gpucontrol.DurableManager, spool string, origins []Config) *RecoveryInspector {
 	i := &RecoveryInspector{manager: m, spool: spool, querySlot:make(chan struct{},1)}
 	for _, cfg := range origins {
-		i.origins=append(i.origins,Config{Origin:cfg.Origin,OriginID:cfg.OriginID,Worker:cfg.Worker,Credential:cfg.Credential,CAPEM:append([]byte(nil),cfg.CAPEM...),RequestTimeout:cfg.RequestTimeout,Contain:cfg.Contain,CgroupRoot:cfg.CgroupRoot})
+		i.origins=append(i.origins,Config{Origin:cfg.Origin,OriginID:cfg.OriginID,Worker:cfg.Worker,Credential:cfg.Credential,CAPEM:append([]byte(nil),cfg.CAPEM...),RequestTimeout:cfg.RequestTimeout,BulkTimeout:cfg.BulkTimeout,Contain:cfg.Contain,CgroupRoot:cfg.CgroupRoot})
 		scheme := "http"
 		if len(cfg.CAPEM) != 0 { scheme = "https" }
 		i.peers = append(i.peers, peerDescriptor{Protocol:"protected-v1", Address:cfg.Origin,
