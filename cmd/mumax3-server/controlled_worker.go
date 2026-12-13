@@ -36,6 +36,8 @@ type workerSettings struct {
  Listen, AdminToken string
  UUIDs []string
  Origins []configuredOrigin
+ Coordination *gpucontrol.CoordinationOptions
+ Environment []string
  ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval string
 }
 
@@ -67,6 +69,9 @@ func runControlledWorker()error{
  poll,e:=time.ParseDuration(settings.PollInterval);if e!=nil||poll<time.Second{return errors.New("poll interval must be at least one second")}
  if e=simprocess.CheckContainment(settings.CgroupRoot);e!=nil{return e}
  env:=os.Environ()
+ if settings.Coordination!=nil{
+  env,e=gpucontrol.NormalizeWorkerEnvironment(settings.Environment);if e!=nil{return e}
+ }else if settings.Environment!=nil{return errors.New("explicit environment requires managed coordination configuration")}
  origins:=[]protectedworker.Config{}
  seen:=map[string]bool{}
  for _,o:=range settings.Origins{
@@ -80,6 +85,7 @@ func runControlledWorker()error{
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
   origins=append(origins,c)
  }
+ if settings.Coordination!=nil{return runManagedWorker(settings,env,origins,probe,request,heartbeat,poll)}
  // Explicit initialization is the only mode that probes CUDA. Ordinary
  // startup checks inventory without starting the simulator.
  var bindings []gpubinding.Binding
