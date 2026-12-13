@@ -58,8 +58,10 @@ jobs:
           set -euo pipefail
           cg="/sys/fs/cgroup/gmag-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           go test -mod=readonly -c -o "$RUNNER_TEMP/server.test" ./cmd/mumax3-server
+          go test -mod=readonly -c -o "$RUNNER_TEMP/simprocess.test" ./cmd/mumax3-server/internal/simprocess
           sudo mkdir "$cg"
           trap 'sudo rmdir "$cg"' EXIT
+          sudo env GMAG_CGROUP_TEST_ROOT="$cg" "$RUNNER_TEMP/simprocess.test" -test.v -test.run '^TestContained' -test.timeout=120s
           sudo env GMAG_CGROUP_TEST_ROOT="$cg" GMAG_SERVER_BIN="$RUNNER_TEMP/server.exe" GMAG_MOCK_BIN="$RUNNER_TEMP/mock.exe" "$RUNNER_TEMP/server.test" -test.v -test.run '^TestHostedTLSOriginWorker$' -test.timeout=120s
       - name: Linux admission race detector
         if: runner.os == 'Linux'

@@ -151,7 +151,9 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	devices:=diag["Devices"].([]any)
 	d:=devices[0].(map[string]any)
 	if d["Activity"]!="running"||d["PeerMatch"]!="configured"||d["OriginID"]!=id||d["OperationID"]==""||d["Log"]!="present_unverified"{t.Fatal(d)}
-	if code,_,e=call(coord,"GET","/control/v1/recovery",coordToken,nil);e!=nil||code!=404{t.Fatal(code,e)}
+	firstOp:=d["OperationID"].(string)
+ if d["ContainmentStart"]!="present_unverified"||d["ContainmentEmpty"]!="missing"{t.Fatal(d)}
+ if code,_,e=call(coord,"GET","/control/v1/recovery",coordToken,nil);e!=nil||code!=404{t.Fatal(code,e)}
 	deny:=post("deny","44444444-5555-6666-7777-888888888888","1")
 	if deny["new_control_revision"]!="2"{t.Fatal(deny)}
 	code,s,e:=call(coord,"GET",prefix+"status",coordToken,nil)
@@ -161,7 +163,8 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 		code,s,e:=call(coord,"GET",prefix+"status",coordToken,nil)
 		return e==nil&&code==200&&profile(s)["logical_drained"]==true
 	})
-	data,e:=os.ReadFile(filepath.Join(root,"user","nested","m.out","mock-result.txt"))
+	verifyHostedContainmentRecords(t,settings.SpoolDir,firstOp,true)
+ data,e:=os.ReadFile(filepath.Join(root,"user","nested","m.out","mock-result.txt"))
 	if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
 	time.Sleep(1200*time.Millisecond)
 	if _,e=os.Stat(filepath.Join(root,"user","nested","n.out"));!os.IsNotExist(e){t.Fatal("managed deny admitted second job",e)}

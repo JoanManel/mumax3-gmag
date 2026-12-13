@@ -78,6 +78,10 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  })
  code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
  if e!=nil||code!=200||v.GPUs[0].Activity!=gpucontrol.Running{t.Fatal(code,v,e)}
+ firstOp:=v.GPUs[0].Token.OperationID
+ if firstOp==""{t.Fatal("missing operation")}
+ if _,e=os.Stat(filepath.Join(settings.SpoolDir,firstOp+".containment-start.json"));e!=nil{t.Fatal(e)}
+ if _,e=os.Stat(filepath.Join(settings.SpoolDir,firstOp+".containment-empty.json"));!os.IsNotExist(e){t.Fatal("premature empty record",e)}
  disable:=false
  code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&disable})
  if e!=nil||code!=200||v.GPUs[0].Drained||v.GPUs[0].Enabled{t.Fatal(code,v,e)}
@@ -86,6 +90,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
   code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
   return e==nil&&code==200&&r.GPUs[0].Drained
  })
+ verifyHostedContainmentRecords(t,settings.SpoolDir,firstOp,false)
  data,e:=os.ReadFile(filepath.Join(root,"user","nested","j.out","mock-result.txt"))
  if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
  // Wait across a polling interval; no second job may start after drain.
@@ -116,4 +121,18 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  })
 
  t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, per-GPU disable, verified publication, drain and re-enable verified")
+}
+
+func verifyHostedContainmentRecords(t *testing.T,spool,op string,managed bool){
+ t.Helper()
+ var start map[string]any
+ var end struct{Version int;Intent map[string]any;Terminal map[string]any}
+ b,e:=os.ReadFile(filepath.Join(spool,op+".containment-start.json"));if e!=nil{t.Fatal(e)}
+ if e=json.Unmarshal(b,&start);e!=nil{t.Fatal(e)}
+ b,e=os.ReadFile(filepath.Join(spool,op+".containment-empty.json"));if e!=nil{t.Fatal(e)}
+ if e=json.Unmarshal(b,&end);e!=nil{t.Fatal(e)}
+ a,_:=json.Marshal(start);z,_:=json.Marshal(end.Intent)
+ if string(a)!=string(z)||end.Version!=1||start["StoreID"]==""||start["Token"].(map[string]any)["OperationID"]!=op||
+  (start["CheckpointID"]!="")!=managed||end.Terminal["LogSHA256"]==""{t.Fatal("invalid containment evidence")}
+ t.Log("actual contained worker persisted matching pre-gate and terminal evidence")
 }

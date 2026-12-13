@@ -2,6 +2,7 @@ package simprocess
 
 import (
  "fmt"
+ "errors"
  "os"
  "os/exec"
  "path/filepath"
@@ -99,4 +100,24 @@ func TestInvalidContainmentConfiguration(t *testing.T){
  if runtime.GOOS=="linux"{
   if _,e=RunContained(t.TempDir(),strings.Repeat("a",32),self,t.TempDir(),"","","http://127.0.0.1:12345/user/job.mx3",os.Environ(),f);e==nil{t.Fatal("ordinary directory accepted as cgroup")}
  }
+}
+
+func TestContainedRecorderFailureDoesNotOpenGate(t *testing.T){
+ root:=os.Getenv("GMAG_CGROUP_TEST_ROOT")
+ if runtime.GOOS=="linux"&&root==""{t.Skip("requires disposable cgroup v2 parent")}
+ if runtime.GOOS!="windows"&&runtime.GOOS!="linux"{t.Skip("unsupported")}
+ dir:=t.TempDir()
+ self,e:=os.Executable();if e!=nil{t.Fatal(e)}
+ f,e:=os.Create(filepath.Join(dir,"stdout"));if e!=nil{t.Fatal(e)};defer f.Close()
+ env:=append(os.Environ(),"GMAG_CONTAIN_TEST_ROLE=child","GMAG_CONTAIN_TEST_BARRIER="+dir)
+ injected:=errors.New("synthetic evidence persistence failure")
+ called:=false
+ r,e:=RunContainedWithEvidence(root,strings.Repeat("b",32),self,dir,"","","http://127.0.0.1:12345/user/job.mx3",env,f,func(id ContainmentIdentity)error{
+  called=true
+  if id.Kind==""{t.Error("missing native identity")}
+  if runtime.GOOS=="linux"&&(id.BootID==""||id.Inode==""){t.Error("missing cgroup identity")}
+  return injected
+ })
+ if !called||!errors.Is(e,injected)||!r.StartedAt.IsZero(){t.Fatal(called,r,e)}
+ if _,e=os.Stat(filepath.Join(dir,"descendant-started"));!os.IsNotExist(e){t.Fatal("simulator started after rejected gate",e)}
 }
