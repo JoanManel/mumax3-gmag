@@ -150,3 +150,22 @@ func TestReconcileDeniedRequiresLocalSessionAndNoCallerProof(t *testing.T){
   call("POST",secret,200)
  }
 }
+
+func TestEpochRecoveryRequiresExplicitSession(t *testing.T){
+ m,e:=gpucontrol.Initialize(filepath.Join(t.TempDir(),"state.db"),[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
+ if e!=nil{t.Fatal(e)}
+ defer m.Close()
+ secret:=strings.Repeat("a",64)
+ h,e:=NewWithRecovery(m,"127.0.0.1:12345",secret,t.TempDir(),nil);if e!=nil{t.Fatal(e)}
+ for _,route:=range []string{"reconcile-epoch-preview","reconcile-epoch-disable-all-commit"}{
+  for _,tc:=range []struct{method,token,session string;want int}{
+   {"POST","","",401},{"GET",secret,h.session,405},{"POST",secret,"old",409},{"POST",secret,h.session,200},
+  }{
+   b,_:=json.Marshal(map[string]string{"Session":tc.session,"Revision":"0"})
+   r:=httptest.NewRequest(tc.method,"http://127.0.0.1:12345/control/v1/"+route,bytes.NewReader(b))
+   if tc.token!=""{r.Header.Set("Authorization","Bearer "+tc.token)}
+   w:=httptest.NewRecorder();h.ServeHTTP(w,r)
+   if w.Code!=tc.want{t.Fatal(w.Code,tc.want,w.Body.String())}
+  }
+ }
+}

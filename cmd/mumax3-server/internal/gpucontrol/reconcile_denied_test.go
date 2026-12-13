@@ -60,6 +60,7 @@ func TestDeniedClaimRejectsAcceptedAndDirtyState(t *testing.T){
  b,e:=m.BeginClaim("GPU-b","peer");require(t,e)
  require(t,m.ResolveClaim(b,Ambiguous,""))
  require(t,m.SetEnabled("GPU-b",false))
- m.recovery=true
- expect(t,m.CommitDeniedClaimAt(m.ObserveRecovery(),b),ErrBlocked)
+ s:=m.ObserveRecovery()
+ s.Managed=true;s.RecoveryRequired=true
+ if s.DeniedClaimCandidate(b){t.Fatal("managed dirty recovery allowed")}
 }
