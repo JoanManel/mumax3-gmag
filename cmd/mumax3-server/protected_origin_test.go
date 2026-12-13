@@ -306,7 +306,38 @@ func TestHostedProtectedOrigin(t *testing.T){
  if verifiedLarge.Record==nil||*verifiedLarge.Record!=*published.Record{t.Fatal(verifiedLarge)}
  verified:=call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
  if verified.Record==nil||*verified.Record!=*published.Record{t.Fatal(verified)}
+ resultCall:=func(route,token string,in resultRequest,want int)[]byte{
+  t.Helper()
+  raw,_:=json.Marshal(in)
+  q,e:=http.NewRequest("POST","http://"+addr+"/gmag/v1/dashboard-"+route,bytes.NewReader(raw));if e!=nil{t.Fatal(e)}
+  if token!=""{q.Header.Set("Authorization","Bearer "+token)}
+  resp,e:=hostedHTTP.Do(q);if e!=nil{t.Fatal(e)};defer resp.Body.Close()
+  if resp.StatusCode!=want{t.Fatal(route,resp.StatusCode,want)}
+  data,e:=io.ReadAll(resp.Body);if e!=nil{t.Fatal(e)}
+  if route=="download"&&want==200&&(!strings.HasPrefix(resp.Header.Get("Content-Disposition"),"attachment")||resp.Header.Get("Content-Type")!="application/octet-stream"){t.Fatal(resp.Header)}
+  return data
+ }
+ listing:=resultRequest{Job:"user/nested/c.mx3",Limit:200}
+ resultCall("results","",listing,401)
+ resultCall("results",testWorker,listing,403)
+ resultCall("results",testAdmin,resultRequest{Job:"user/nested/a.mx3",Limit:10},409)
+ var resultList resultPage
+ if e=json.Unmarshal(resultCall("results",testAdmin,listing,200),&resultList);e!=nil||resultList.Evidence!="recorded_completion_metadata_matches_bytes_not_reverified"{t.Fatal(resultList,e)}
+ if len(resultList.Entries)==0{t.Fatal("missing results")}
+ if e=json.Unmarshal(resultCall("results",testAdmin,resultRequest{Job:"user/nested/existing.mx3",Limit:10},200),&resultList);e!=nil||resultList.Evidence!="unverified_legacy_output"{t.Fatal(resultList,e)}
+ download:=resultRequest{Job:"user/nested/c.mx3",File:"table.txt"}
+ resultCall("download",testWorker,download,403)
+ if string(resultCall("download",testAdmin,download,200))!="row1\nrow2\n"{t.Fatal("download bytes")}
+ for _,name:=range []string{"../existing.out/sentinel.txt",".gmag-publication.json","TABLE.txt","/table.txt"}{
+  resultCall("download",testAdmin,resultRequest{Job:download.Job,File:name},409)
+ }
  finalOut:=filepath.Join(root,"user","nested","c.out")
+ receiptPath:=filepath.Join(finalOut,".gmag-publication.json")
+ receiptBytes,e:=os.ReadFile(receiptPath);if e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(receiptPath,[]byte("{}"),0600);e!=nil{t.Fatal(e)}
+ resultCall("results",testAdmin,listing,409)
+ if e=os.WriteFile(receiptPath,receiptBytes,0600);e!=nil{t.Fatal(e)}
+ resultCall("results",testAdmin,listing,200)
  provenancePath:=filepath.Join(finalOut,".gmag-inputs.json")
  provenanceBytes,e:=os.ReadFile(provenancePath);if e!=nil{t.Fatal(e)}
  if !strings.Contains(string(provenanceBytes),fmt.Sprintf("%x",sha256.Sum256([]byte("synthetic auxiliary"))))||!strings.Contains(string(provenanceBytes),req(4).OperationID){t.Fatal("missing original input provenance")}
