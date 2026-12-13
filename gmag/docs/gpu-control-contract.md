@@ -1,6 +1,6 @@
 # GPU control contract v0.1
 
-Design proposal, 2026-12-11. Not implemented yet.
+Historical design proposal, 2026-12-11. The current implemented candidate and normative v1.0–v1.2 integration requirements are described in [local control conformance](local-control-conformance.md). In particular, the historical manual-control statement below is superseded in managed mode: only the enrolled GPUadmin local agent may change allocation. Standalone retains native manual control. Recovery remains subject to [explicit design and acceptance](recovery-roadmap.md).
 
 ## Model
 Identity: stable physical UUID, observed effective CUDA ordinal and inventory generation. Desired state: enabled/disabled. Activity: idle, claiming, running, finishing; certainty: known/uncertain. Effective eligibility for a new claim: enabled, idle, known, verified identity, no live operation and available persistence. Draining is a derived condition (disabled with activity or uncertainty), not a kill command. Drained state: disabled, idle, known, no outstanding claim or owned process; this alone does not establish physical availability against other applications.

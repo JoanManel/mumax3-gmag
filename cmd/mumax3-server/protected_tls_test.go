@@ -55,14 +55,18 @@ func TestHostedTLSOriginWorker(t *testing.T){
  caPath,cert,key:=testCertificates(t,net.ParseIP("127.0.0.1"))
  ca,e:=peertransport.ReadCA(caPath);if e!=nil{t.Fatal(e)}
  addr:="127.0.0.1:"+freePort(t)
- args:=func(cert,key string)[]string{return []string{"-listen-only","-l",addr,"-protected-origin",db,"-protected-origin-credentials",creds,"-protected-origin-init","-protected-origin-cert",cert,"-protected-origin-key",key}}
+ args:=func(cert,key string)[]string{return []string{"-jobs-root",root,"-listen-only","-l",addr,"-protected-origin",db,"-protected-origin-credentials",creds,"-protected-origin-init","-protected-origin-cert",cert,"-protected-origin-key",key}}
  _,wrongCert,wrongKey:=testCertificates(t,net.ParseIP("192.0.2.1"))
- bad:=exec.Command(server,args(wrongCert,wrongKey)...);bad.Dir=root
+ bad:=exec.Command(server,args(wrongCert,wrongKey)...);bad.Dir=t.TempDir()
  if out,e:=bad.CombinedOutput();e==nil{t.Fatal("wrong IP certificate startup succeeded",string(out))}
  if _,e=os.Stat(db);!os.IsNotExist(e){t.Fatal("invalid TLS initialized DB",e)}
  logfile:=filepath.Join(private,"origin.log")
  f,e:=os.Create(logfile);if e!=nil{t.Fatal(e)}
- cmd:=exec.Command(server,args(cert,key)...);cmd.Dir=root;cmd.Stdout=f;cmd.Stderr=f
+ config:=filepath.Join(private,"server.json")
+ raw,e:=json.Marshal(map[string]any{"Role":"protected-origin","JobsRoot":root,"Database":db,"Credentials":creds,"Listen":addr,"ListenOnly":true,"Certificate":cert,"Key":key,"Scan":"127.0.0.1"})
+ if e!=nil{_ = f.Close();t.Fatal(e)}
+ if e=os.WriteFile(config,raw,0600);e!=nil{_ = f.Close();t.Fatal(e)}
+ cmd:=exec.Command(server,"-server-config",config,"-protected-origin-init");cmd.Dir=t.TempDir();cmd.Stdout=f;cmd.Stderr=f
  if e=cmd.Start();e!=nil{_ = f.Close();t.Fatal(e)}
  _ = f.Close()
  t.Cleanup(func(){_ = cmd.Process.Kill();_ = cmd.Wait();if t.Failed(){b,_:=os.ReadFile(logfile);t.Log(string(b))}})
