@@ -34,7 +34,7 @@ R3 — Recovery proposal and commit (R3a healthy-epoch denied claim validated; R
 
 R4 — Publication fault recovery (explicit same-identity replay candidate, see [publication recovery](recovery-publication-replay.md)). Use the existing no-overwrite publication replay under the exact identity only when the reviewed policy permits. Test failure before copy, after copy, after rename, before ledger commit, after commit/response loss, conflicting destination, tampered manifest and partial upload. Preserve scientific files and charge fair-share once.
 
-R5 — Unrecoverable state, backup and migration. Design a separate quiescent, operator-authorized procedure for lost lineages, witness mismatch, restored DB and mode/root changes. No generic force-clear command. Joint review of managed authority changes with GPUadmin, without unilateral contract changes.
+R5 — Unrecoverable state, backup and migration (detached evidence manifest candidate and migration gates; see [R5](recovery-backup-migration.md)). Design a separate quiescent, operator-authorized procedure for lost lineages, witness mismatch, restored DB and mode/root changes. No generic force-clear command. Joint review of managed authority changes with GPUadmin, without unilateral contract changes.
 
 ## Acceptance strategy
 
