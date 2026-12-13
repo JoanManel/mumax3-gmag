@@ -274,3 +274,6 @@ Reviewed exact PR #2–#5 snapshots and dependency comparisons; all open, all me
 
 ## R1 live recovery diagnostics — 2026-12-13
 Topic branch gmag/recovery-diagnostics stacked on PR #5 at 38b00de1c1f48ea67b48fa5d6259f784aea2ef0c (CI 49146442908 success). Adds authenticated local GET /control/v1/recovery in both worker modes. Last-committed observations and bounded spool metadata only; no origin queries, recovery mutation, permission changes, process inspection, schema or external wire changes. See [R1 diagnostics](recovery-diagnostics.md). Managed startup can still refuse dirty or mismatched continuity before a listener is available; offline inspection is a separate pending R1 slice. Native candidate CI required; no physical or production work.
+
+## R1a validation and R1b offline candidate — 2026-12-13
+R1a exact head 3c7626fc687b41e936202c9eab6217239d5cca8e passed CI 49148016284 on Linux (151188146182) and Windows (151188146539), including native hosted workload and Linux managed process/containment/race tests. R1b adds an exclusive detached snapshot inspector to the same executable; see [recovery diagnostics](recovery-diagnostics.md). It never opens runtime authority, does not repair hot journals, and cannot certify a copied DB's original identity. Native candidate tests required. No changes to permission, schema, external protocol or production.

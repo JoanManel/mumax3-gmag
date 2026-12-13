@@ -43,6 +43,16 @@ func canonical(r Record) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
+// DecodeRecord validates canonical witness bytes without asserting that the
+// record belongs to the current physical database. Offline diagnostics use it.
+func DecodeRecord(b []byte) (Record,error) {
+ var r Record
+ if e:=json.Unmarshal(b,&r);e!=nil{return Record{},ErrContinuity}
+ c,e:=canonical(r)
+ if e!=nil||!bytes.Equal(b,c){return Record{},ErrContinuity}
+ return r,nil
+}
+
 type Witness struct {
 	db, marker                       string
 	dbInputParent, markerInputParent string

@@ -55,6 +55,7 @@ const GUI_PORT = 35367 // base port number for GUI (to be incremented by GPU num
 func main() {
 	if len(os.Args)==2&&os.Args[1]==simprocess.LauncherArg{os.Exit(simprocess.LauncherMain())}
 	flag.Parse()
+	if selected,err:=runOfflineRecovery();selected{Fatal(err);return}
 	Fatal(checkWorkerFlags())
 	if *workerConfigPath!="" {Fatal(runControlledWorker());return}
 
