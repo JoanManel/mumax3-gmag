@@ -36,6 +36,11 @@ type DurableManager struct {
 	fault           error
 	closed          bool
 	quiescing       bool
+	// Immutable after runtime construction. Private historical test constructors
+	// do not expose an operator control plane.
+	manualReadOnly  bool
+	configGuard     func() error
+	configMismatch  bool
 }
 
 func persistenceError(err error) error { return fmt.Errorf("%w: %v", ErrPersistence, err) }
@@ -72,6 +77,13 @@ func initializeMode(path string, inventory []Identity, managed []string, e *effe
 	core, err := newWithManaged(inventory, managed)
 	if err != nil {
 		return nil, err
+	}
+	if e != nil && e.nativeEnabled != nil {
+		for _, uuid := range e.nativeEnabled {
+			if err := core.SetEnabled(uuid, true); err != nil {
+				return nil, err
+			}
+		}
 	}
 	version := schemaVersion(managed)
 	if e != nil {
@@ -165,7 +177,16 @@ func openMode(path string, inventory []Identity, managed []string, e *effectiveE
 		return nil, ErrIdentity
 	}
 	seen := map[string]bool{}
+	native := map[string]bool{}
+	if e != nil {
+		for _, uuid := range e.nativeEnabled {
+			native[uuid] = true
+		}
+	}
 	for _, d := range s.devices {
+		if e != nil && e.nativeEnabled != nil && d.Enabled != native[d.Identity.UUID] {
+			return nil, ErrIdentity
+		}
 		id, exists := core.devices[d.Identity.UUID]
 		if !exists || seen[d.Identity.UUID] || id.Identity != d.Identity || id.managed != d.managed {
 			return nil, ErrIdentity
@@ -237,6 +258,23 @@ func (m *DurableManager) checkContinuityLocked() error {
 	}
 	return nil
 }
+// checkConfigLocked fences new effects without invalidating accepted tokens.
+// A mismatch cannot produce a clean checkpoint; accepted work may still finish.
+func (m *DurableManager) checkConfigLocked() error {
+	if m.configMismatch {
+		return ErrBlocked
+	}
+	if m.configGuard != nil && m.configGuard() != nil {
+		m.configMismatch = true
+		m.quiescing = true
+		return ErrBlocked
+	}
+	return nil
+}
+
+// ManualReadOnly reports the immutable runtime allocation policy.
+func (m *DurableManager) ManualReadOnly() bool { return m.manualReadOnly }
+
 func (m *DurableManager) applyLocked(change func(*Manager) error) error {
 	if err := m.checkContinuityLocked(); err != nil {
 		return err
@@ -294,7 +332,7 @@ func (m *DurableManager) snapshotLocked() []DurableStatus {
 
 func (m *DurableManager) SetEnabled(uuid string, enabled bool) error {
 	return m.apply(func(c *Manager) error {
-		if m.quiescing {
+		if m.manualReadOnly || m.quiescing {
 			return ErrBlocked
 		}
 		return c.SetEnabled(uuid, enabled)
@@ -303,7 +341,7 @@ func (m *DurableManager) SetEnabled(uuid string, enabled bool) error {
 
 func (m *DurableManager) DrainAll() error {
 	return m.apply(func(c *Manager) error {
-		if m.quiescing {
+		if m.manualReadOnly || m.quiescing {
 			return ErrBlocked
 		}
 		c.DrainAll()
@@ -315,6 +353,9 @@ func (m *DurableManager) BeginClaim(uuid, peer string) (Token, error) {
 	err := m.apply(func(c *Manager) error {
 		if m.quiescing {
 			return ErrBlocked
+		}
+		if err := m.checkConfigLocked(); err != nil {
+			return err
 		}
 		var err error
 		token, err = c.BeginClaim(uuid, peer)
@@ -364,7 +405,7 @@ func (m *DurableManager) Close() error {
 	}
 	m.closed = true
 	if m.store.version == 5 && m.fault == nil {
-		if m.recovery {
+		if m.recovery || m.configMismatch {
 			m.fault = ErrBlocked
 		}
 		for _, d := range m.core.Snapshot() {
@@ -391,7 +432,7 @@ var ErrRevision = errors.New("stale GPU state revision")
 func (m *DurableManager) PermissionAt(revision int64, uuid string, enabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.quiescing {
+	if m.manualReadOnly || m.quiescing {
 		return ErrBlocked
 	}
 	if m.revision != revision {
@@ -402,7 +443,7 @@ func (m *DurableManager) PermissionAt(revision int64, uuid string, enabled bool)
 func (m *DurableManager) DrainAt(revision int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.quiescing {
+	if m.manualReadOnly || m.quiescing {
 		return ErrBlocked
 	}
 	if m.revision != revision {

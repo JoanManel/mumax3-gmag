@@ -32,6 +32,8 @@ type configuredOrigin struct {
  Address, OriginID, Worker, Credential, CAFile string
 }
 type workerSettings struct {
+ // Mode is explicit for new installations. Empty is a legacy standalone configuration.
+ Mode string
  Database, NvidiaSMI, Executable, WorkDir, SpoolDir, Cache, CgroupRoot string
  Listen, AdminToken string
  UUIDs []string
@@ -52,8 +54,27 @@ func loadWorkerSettings(name string)(workerSettings,error){
  return c,nil
 }
 
+// effectiveWorkerMode does not consult connectivity or discover a controller.
+// Only existing unmanaged configurations may omit Mode. Managed state cannot
+// be opened by the standalone database constructor.
+func effectiveWorkerMode(c workerSettings, initialize bool)(string,error){
+ switch c.Mode{
+ case "":
+  if initialize||c.Coordination!=nil{return "",errors.New("explicit worker Mode required")}
+  return "standalone",nil
+ case "standalone":
+  if c.Coordination!=nil{return "",errors.New("standalone mode rejects coordination configuration")}
+  return c.Mode,nil
+ case "managed":
+  if c.Coordination==nil{return "",errors.New("managed mode requires coordination enrollment")}
+  return c.Mode,nil
+ default:return "",errors.New("invalid worker Mode: expected standalone or managed")
+ }
+}
+
 func runControlledWorker()error{
  settings,e:=loadWorkerSettings(*workerConfigPath);if e!=nil{return e}
+ mode,e:=effectiveWorkerMode(settings,*workerInitialize);if e!=nil{return e}
  for _,name:=range []string{settings.Database,settings.NvidiaSMI,settings.Executable,settings.WorkDir,settings.SpoolDir}{
   if !filepath.IsAbs(name){return errors.New("absolute worker paths required")}
  }
@@ -69,7 +90,7 @@ func runControlledWorker()error{
  poll,e:=time.ParseDuration(settings.PollInterval);if e!=nil||poll<time.Second{return errors.New("poll interval must be at least one second")}
  if e=simprocess.CheckContainment(settings.CgroupRoot);e!=nil{return e}
  env:=os.Environ()
- if settings.Coordination!=nil{
+ if mode=="managed"{
   env,e=gpucontrol.NormalizeWorkerEnvironment(settings.Environment);if e!=nil{return e}
  }else if settings.Environment!=nil{return errors.New("explicit environment requires managed coordination configuration")}
  origins:=[]protectedworker.Config{}
@@ -85,7 +106,7 @@ func runControlledWorker()error{
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
   origins=append(origins,c)
  }
- if settings.Coordination!=nil{return runManagedWorker(settings,env,origins,probe,request,heartbeat,poll)}
+ if mode=="managed"{return runManagedWorker(settings,env,origins,probe,request,heartbeat,poll)}
  // Explicit initialization is the only mode that probes CUDA. Ordinary
  // startup checks inventory without starting the simulator.
  var bindings []gpubinding.Binding

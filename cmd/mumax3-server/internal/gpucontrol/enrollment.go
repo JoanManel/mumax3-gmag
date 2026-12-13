@@ -25,6 +25,8 @@ type effectiveEnrollment struct {
 	profiles                                   map[string]coordwire.Mapping
 	devices                                    []string
 	control                                    *effectivePolicy
+	// Runtime-only initial native eligibility, bound by ConfigDigest.
+	nativeEnabled                              []string
 }
 
 func validateEnrollment(s enrollmentSpec, inventory []Identity) (*effectiveEnrollment, error) {

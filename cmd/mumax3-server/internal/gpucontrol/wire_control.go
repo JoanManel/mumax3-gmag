@@ -8,8 +8,8 @@ import (
 	"github.com/mumax/3/cmd/mumax3-server/internal/coordwire"
 )
 
-// No HTTP or production caller is wired. A future authenticated boundary must
-// authorize actor/action/scope before calling this private method. The enrolled
+// The authenticated HTTP boundary authorizes actor/action/scope before calling
+// this private method. The enrolled
 // authority and complete mapping are independently checked here.
 func (m *DurableManager) wirePermission(raw []byte) ([]byte, error) {
 	o, err := coordwire.ParseOperation(raw)
@@ -24,6 +24,9 @@ func (m *DurableManager) wirePermission(raw []byte) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.checkContinuityLocked(); err != nil {
+		return nil, err
+	}
+	if err := m.checkConfigLocked(); err != nil {
 		return nil, err
 	}
 	if m.quiescing || m.recovery || m.store.version < 4 || m.store.enrollment == nil {

@@ -19,7 +19,7 @@ import (
 )
 
 // runManagedWorker is an explicit opt-in development runtime. Its coordination
-// policy is deny-only and there is no migration or implicit initialization.
+// policy is explicitly enrolled; there is no migration or implicit initialization.
 func runManagedWorker(settings workerSettings, env []string, origins []protectedworker.Config, probe, request, heartbeat, poll time.Duration) (err error) {
 	options := *settings.Coordination
 	w := gpucontrol.EffectiveWorker{Database: settings.Database, NvidiaSMI: settings.NvidiaSMI, Executable: settings.Executable, WorkDir: settings.WorkDir, SpoolDir: settings.SpoolDir, Cache: settings.Cache, CgroupRoot: settings.CgroupRoot, AdminListen: settings.Listen, AdminToken: settings.AdminToken, UUIDs: settings.UUIDs, Environment: env, ProbeTimeout: probe, RequestTimeout: request, HeartbeatInterval: heartbeat, PollInterval: poll}
@@ -85,7 +85,7 @@ func runManagedWorker(settings workerSettings, env []string, origins []protected
 	if e = verify(); e != nil {
 		return e
 	}
-	rt, e := prepared.Open()
+	rt, e := prepared.Open(verify)
 	if e != nil {
 		return e
 	}
@@ -105,6 +105,6 @@ func runManagedWorker(settings workerSettings, env []string, origins []protected
 	}
 	endpoints := []workerloop.ManagedEndpoint{{Server: server(control), Listener: admin}, {Server: server(rt.Handler()), Listener: coordination}}
 	var guardErr error
-	e = workerloop.ServeManaged(signals, func(ctx context.Context) { guardErr = loop.ServeGuarded(ctx, verify, rt.Quiesce) }, rt.Quiesce, endpoints, request)
+	e = workerloop.ServeManaged(signals, func(ctx context.Context) { guardErr = loop.ServeGuarded(ctx, rt.VerifyConfiguration, rt.Quiesce) }, rt.Quiesce, endpoints, request)
 	return errors.Join(e, guardErr)
 }
