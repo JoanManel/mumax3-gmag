@@ -42,9 +42,10 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	}
 	if runtime.GOOS == "windows" {
 		// Provision restricted ACLs on these disposable fixture paths only.
-		out, err := exec.Command("whoami", "/user", "/fo", "csv", "/nh").Output()
+		system32 := filepath.Join(os.Getenv("SystemRoot"), "System32")
+		out, err := exec.Command(filepath.Join(system32, "whoami.exe"), "/user", "/fo", "csv", "/nh").CombinedOutput()
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("native account SID lookup: %v %s", err, out)
 		}
 		fields := strings.Split(strings.TrimSpace(string(out)), ",")
 		if len(fields) != 2 {
@@ -55,7 +56,7 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 			t.Fatal("invalid synthetic test account SID")
 		}
 		for _, name := range []string{credentials, tokenFile} {
-			if b, err := exec.Command("icacls", name, "/inheritance:r", "/grant:r", "*"+sid+":(F)").CombinedOutput(); err != nil {
+			if b, err := exec.Command(filepath.Join(system32, "icacls.exe"), name, "/inheritance:r", "/grant:r", "*"+sid+":(F)").CombinedOutput(); err != nil {
 				t.Fatalf("private test ACL: %v %s", err, b)
 			}
 		}
