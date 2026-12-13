@@ -63,8 +63,9 @@ def expect(reply, code):
 
 
 class Fixture:
-    def __init__(self, root, server):
+    def __init__(self, root, server, *, grant=False):
         self.root, self.server = root, server
+        self.grant = grant
         self.proc = None
         self.origin = socket.socket(); self.origin.bind(('127.0.0.1', 0)); self.origin.listen()
         self.origin.settimeout(0.1)
@@ -100,7 +101,8 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
             'ProbeTimeout': '5s', 'RequestTimeout': '3s', 'HeartbeatInterval': '1s', 'PollInterval': '1s',
             'Coordination': {'Marker': str(self.marker), 'Listen': f'127.0.0.1:{self.coord}', 'CredentialFile': str(token_path),
                              'AuthorityID': 'ci-central', 'AuthorityLineage': str(uuid.uuid4()), 'RecipientID': RECIPIENT, 'HostID': HOST,
-                             'Profiles': [self.mapping], 'Access': [{'ProfileID': PROFILE, 'Grant': False, 'Deny': True}],
+                             'Profiles': [self.mapping], 'Access': [{'ProfileID': PROFILE, 'Grant': grant, 'Deny': True}],
+                             'NativeEnabledUUIDs': [GPU],
                              'MaxBodyBytes': 8192, 'MaxIdentifierBytes': 128}}
         self.config_path = root/'worker.json'
         self.config_path.write_bytes(compact(self.config)); self.config_path.chmod(0o600)
@@ -145,7 +147,7 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
             pass
         else:
             c.close()
-            raise AssertionError('managed deny allowed an origin connection')
+            require(self.grant, 'managed deny allowed an origin connection')
 
     def close(self):
         if self.proc is not None:
@@ -165,15 +167,71 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         require(status['authority_state'] == 'healthy' and p['logical_drained'] is True and p['blockers'] == [], 'not logically drained')
         require(q['manual_enabled'] is manual and q['external_allowed'] is False and q['effective_allowed'] is False, 'permission mismatch')
 
+    def assert_manual_read_only(self, admin):
+        require(admin['ManualReadOnly'] is True, 'manual interface is not read-only')
+        base = {'Session': admin['Session'], 'Revision': admin['Revision']}
+        for cmd in (base, {'Session': 'stale-ui', 'Revision': '0'}):
+            for enabled in (False, True):
+                expect(call(self.admin, self.admin_token, 'POST', '/control/v1/permission',
+                            cmd | {'UUID': GPU, 'Enabled': enabled}), 403)
+            expect(call(self.admin, self.admin_token, 'POST', '/control/v1/drain-all', cmd), 403)
+        after = json.loads(expect(call(self.admin, self.admin_token, 'GET', '/control/v1/status'), 200))
+        require(after == admin, 'manual rejection changed monitoring state')
+
+    def make_op(self, s, action):
+        return dict(protocol=PROTOCOL, action=action, operation_id=str(uuid.uuid4()),
+                    reservation_id=str(uuid.uuid4()), authority_id=s['authority_id'],
+                    authority_lineage=s['authority_lineage'], recipient_id=s['recipient_id'],
+                    recipient_lineage=s['recipient_lineage'], expected_control_revision=s['control_revision'],
+                    profile_id=PROFILE, profile_revision='1', mapping_digest=digest(self.mapping),
+                    gpu_keys=self.keys, scope=[SCOPE])
+
+    def exercise_grant(self):
+        # The dummy origin never returns readiness; native eligibility is
+        # observable, but no real simulation or origin grant is attempted.
+        self.initialize()
+        initial = self.start()
+        self.assert_drained(initial, True)
+        op = self.make_op(initial, 'grant')
+        raw = expect(call(self.coord, self.token, 'POST', PREFIX+'permission', op), 200)
+        receipt = json.loads(raw)
+        require(all(receipt[k] == op[k] for k in FIELDS), 'grant receipt mismatch')
+        require(receipt['semantic_sha256'] == digest([op[k] for k in FIELDS]), 'grant digest mismatch')
+        require(receipt['new_control_revision'] == '1', 'grant revision mismatch')
+        s = self.status()
+        profile, = s['profiles']
+        q, = profile['permissions']
+        require(profile['logical_drained'] is False and q['manual_enabled'] is True
+                and q['external_allowed'] is True and q['effective_allowed'] is True, 'grant eligibility mismatch')
+        self.assert_manual_read_only(json.loads(expect(call(self.admin, self.admin_token, 'GET', '/control/v1/status'), 200)))
+        self.stop()
+        s = self.start()
+        require(s['control_revision'] == '1' and s['profiles'][0]['permissions'][0]['effective_allowed'] is True,
+                'clean restart lost grant')
+        require(expect(call(self.coord, self.token, 'GET', PREFIX+'operations/'+op['operation_id']), 200) == raw,
+                'clean restart lost grant receipt')
+        deny = self.make_op(s, 'deny')
+        expect(call(self.coord, self.token, 'POST', PREFIX+'permission', deny), 200)
+        self.assert_drained(self.status(), True)
+        require(expect(call(self.coord, self.token, 'POST', PREFIX+'permission', op), 200) == raw,
+                'historical grant replay changed receipt')
+        self.assert_drained(self.status(), True)
+        s = self.status()
+        require(s['control_revision'] == '2', 'replay changed revision')
+        again = self.make_op(s, 'grant')
+        expect(call(self.coord, self.token, 'POST', PREFIX+'permission', again), 200)
+        require(self.status()['profiles'][0]['permissions'][0]['effective_allowed'] is True, 'reverse grant failed')
+        self.stop()
+
     def exercise(self):
         self.initialize()
-        initial = self.start(); self.assert_drained(initial, False)
+        initial = self.start(); self.assert_drained(initial, True)
         expect(call(self.admin, self.token, 'GET', '/control/v1/status'), 401)
         expect(call(self.coord, self.admin_token, 'GET', PREFIX+'status'), 401)
         admin = json.loads(expect(call(self.admin, self.admin_token, 'GET', '/control/v1/status'), 200))
-        expect(call(self.admin, self.admin_token, 'POST', '/control/v1/permission', {'Session': admin['Session'], 'Revision': admin['Revision'], 'UUID': GPU, 'Enabled': True}), 200)
+        self.assert_manual_read_only(admin)
         s = self.status(); self.assert_drained(s, True)
-        require(int(s['control_revision']) == int(initial['control_revision'])+1, 'manual revision mismatch')
+        require(s['control_revision'] == initial['control_revision'], 'manual rejection changed revision')
         op = dict(protocol=PROTOCOL, action='deny', operation_id=str(uuid.uuid4()), reservation_id=str(uuid.uuid4()),
                   authority_id=s['authority_id'], authority_lineage=s['authority_lineage'], recipient_id=s['recipient_id'], recipient_lineage=s['recipient_lineage'],
                   expected_control_revision=s['control_revision'], profile_id=PROFILE, profile_revision='1', mapping_digest=digest(self.mapping), gpu_keys=self.keys, scope=[SCOPE])
@@ -192,6 +250,13 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         require(expect(call(self.coord, self.token, 'GET', lookup), 200) == receipt, 'restart lost receipt')
         self.stop()
         marker = self.marker.read_bytes()
+        self.config['Coordination']['Access'][0]['Grant'] = True
+        self.config_path.write_bytes(compact(self.config))
+        result = subprocess.run(self.args(), cwd=self.root, capture_output=True, timeout=15)
+        require(result.returncode != 0, 'old deny-only enrollment accepted changed grant ACL')
+        require(self.marker.read_bytes() == marker, 'failed ACL reopen altered witness')
+        self.config['Coordination']['Access'][0]['Grant'] = False
+        self.config_path.write_bytes(compact(self.config))
         with self.sim.open('ab') as f: f.write(b'\n# changed executable\n')
         result = subprocess.run(self.args(), cwd=self.root, capture_output=True, timeout=15)
         require(result.returncode != 0, 'changed effective configuration admitted')
@@ -209,7 +274,12 @@ def main():
         f = Fixture(pathlib.Path(name).resolve(), server)
         try: f.exercise()
         finally: f.close()
-    print('PASS: managed process initialization, auth separation, deny/replay/lookup, clean restart and configuration mismatch; synthetic GPU only')
+    print('PASS: managed deny-only process, auth separation, manual mutation rejection, replay/lookup, clean restart and configuration mismatch; synthetic GPU only')
+    with tempfile.TemporaryDirectory(prefix='gmag-managed-grant-') as name:
+        f = Fixture(pathlib.Path(name).resolve(), server, grant=True)
+        try: f.exercise_grant()
+        finally: f.close()
+    print('PASS: managed grant process, manual mutation rejection, grant/deny/regrant, clean granted restart and immutable replay; synthetic GPU only')
 
 
 if __name__ == '__main__':
