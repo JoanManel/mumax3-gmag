@@ -89,14 +89,14 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
   if r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,page)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,script)}
   return
- case "/control/v1/status","/control/v1/permission","/control/v1/drain-all","/control/v1/recovery","/control/v1/recovery-origin","/control/v1/recovery-spool":
+ case "/control/v1/status","/control/v1/permission","/control/v1/drain-all","/control/v1/recovery","/control/v1/recovery-origin","/control/v1/recovery-spool","/control/v1/recovery-publication":
  default:http.NotFound(w,r);return
  }
  auth:=r.Header.Get("Authorization")
  if !strings.HasPrefix(auth,"Bearer ")||subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth,"Bearer ")),[]byte(h.token))!=1{http.Error(w,"unauthorized",401);return}
  // Explicit, single-operation observation. POST carries identity in the
  // body, never a URL; it does not mutate permissions or origin jobs.
- if r.URL.Path=="/control/v1/recovery-origin"||r.URL.Path=="/control/v1/recovery-spool"{
+ if r.URL.Path=="/control/v1/recovery-origin"||r.URL.Path=="/control/v1/recovery-spool"||r.URL.Path=="/control/v1/recovery-publication"{
   if r.Method!="POST"{http.Error(w,"POST required",405);return}
   if h.recovery==nil{http.Error(w,"recovery diagnostics unavailable",503);return}
   var in struct{UUID,OperationID string}
@@ -106,6 +106,8 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Content-Type","application/json")
   if r.URL.Path=="/control/v1/recovery-spool"{
    _=json.NewEncoder(w).Encode(h.recovery.ObserveSpool(r.Context(),in.UUID,in.OperationID))
+  }else if r.URL.Path=="/control/v1/recovery-publication"{
+   _=json.NewEncoder(w).Encode(h.recovery.ObservePublication(r.Context(),in.UUID,in.OperationID))
   }else{
    _=json.NewEncoder(w).Encode(h.recovery.ObserveOrigin(r.Context(),in.UUID,in.OperationID))
   }

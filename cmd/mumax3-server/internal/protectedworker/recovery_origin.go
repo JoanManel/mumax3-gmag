@@ -20,8 +20,15 @@ type OriginObservation struct {
 }
 
 func (i *RecoveryInspector) ObserveOrigin(ctx context.Context, uuid, operation string) OriginObservation {
+ return i.observeOrigin(ctx,uuid,operation,false)
+}
+func (i *RecoveryInspector) ObservePublication(ctx context.Context,uuid,operation string) OriginObservation {
+ return i.observeOrigin(ctx,uuid,operation,true)
+}
+func (i *RecoveryInspector) observeOrigin(ctx context.Context, uuid, operation string, publication bool) OriginObservation {
  out:=OriginObservation{Protocol:"gmag-mumax-recovery-origin/1",UUID:uuid,OperationID:operation,
   Result:"not_eligible",ProcessEvidence:"not_checked",PublicationEvidence:"not_checked"}
+ if publication{out.Protocol="gmag-mumax-recovery-publication/1"}
  if len(uuid)==0||len(uuid)>256||!validHex(operation,16){return out}
  select{case i.querySlot<-struct{}{}:defer func(){<-i.querySlot}();default:out.Result="busy";return out}
  before:=i.manager.ObserveRecovery()
@@ -44,13 +51,16 @@ func (i *RecoveryInspector) ObserveOrigin(ctx context.Context, uuid, operation s
  ctx,cancel:=context.WithTimeout(ctx,timeout);defer cancel()
  c:=client{cfg:cfg,scheme:scheme,http:peertransport.Client(tr,timeout)}
  req:=origingrant.Request{OriginID:cfg.OriginID,OperationID:operation,Worker:cfg.Worker,GPU:uuid}
- rec,e:=c.callContext(ctx,"query",req,nil)
+ route:="query"
+ if publication{route="verify-publication";out.Protocol="gmag-mumax-recovery-publication/1"}
+ rec,e:=c.callContext(ctx,route,req,nil)
  out.StateChanged=!reflect.DeepEqual(before,i.manager.ObserveRecovery())
  if out.StateChanged{out.Result="state_changed";return out}
  if e!=nil{out.Result="unavailable_or_unverified";return out}
- if !validObservedRecord(rec,device){out.Result="invalid_record";return out}
+ if !validObservedRecord(rec,device)||publication&&(rec.State!=origingrant.Completed||device.JobID==""||rec.Job!=device.JobID){out.Result="invalid_record";return out}
  out.Result="historical_record_observed"
  out.OriginState=string(rec.State)
+ if publication{out.Result="publication_observed";out.PublicationEvidence="origin_verified_at_query"}
  return out
 }
 

@@ -4,6 +4,7 @@ package main
 // It exposes scoped simulator transport, but no legacy mutation or compute loop.
 
 import (
+	"context"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
@@ -53,6 +54,7 @@ type protectedOrigin struct {
 	creds originCredentials
 	files attemptfs.Store
 	fileLocks sync.Map // operation ID -> *sync.Mutex
+ observation sync.Mutex // at most one explicit re-verification per origin
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -211,7 +213,7 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
@@ -221,6 +223,10 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveFile(w,r,worker);return
 	}
+	if r.URL.Path=="/gmag/v1/verify-publication"{
+  if admin{http.Error(w,"worker credential required",403);return}
+  p.observePublication(w,r,worker);return
+ }
 	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"||r.URL.Path=="/gmag/v1/publish"{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveTerminal(w,r,worker);return
@@ -382,3 +388,29 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 	if e!=nil{p.replyError(w,e);return}
 	sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})
 }
+
+ // An explicitly requested observation, never a publication replay.
+ func(p *protectedOrigin) observePublication(w http.ResponseWriter,r *http.Request,worker string){
+  if r.URL.RawQuery!=""{http.Error(w,"query not allowed",400);return}
+  var in originRequest
+  if e:=decodeOne(http.MaxBytesReader(w,r.Body,8192),&in);e!=nil{http.Error(w,"invalid request",400);return}
+  req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
+  rec,found,e:=p.ledger.Lookup(req)
+  if e!=nil{p.replyError(w,e);return}
+  if !found||rec.State!=origingrant.Completed{http.Error(w,"completed grant required",409);return}
+  if !p.observation.TryLock(){http.Error(w,"observation busy",503);return}
+  defer p.observation.Unlock()
+  v,_:=p.fileLocks.LoadOrStore(req.OperationID,&sync.Mutex{})
+  lock:=v.(*sync.Mutex)
+  if !lock.TryLock(){http.Error(w,"attempt busy",503);return}
+  defer lock.Unlock()
+  current,found,e:=p.ledger.Lookup(req)
+  if e!=nil{p.replyError(w,e);return}
+  if !found||current!=rec{http.Error(w,"record changed",409);return}
+  ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
+  if e=p.files.ObserveCompleted(ctx,rec);e!=nil{http.Error(w,"publication not verified",503);return}
+  current,found,e=p.ledger.Lookup(req)
+  if e!=nil{p.replyError(w,e);return}
+  if !found||current!=rec||ctx.Err()!=nil{http.Error(w,"observation invalidated",503);return}
+  sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})
+ }

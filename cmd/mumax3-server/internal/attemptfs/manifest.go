@@ -32,6 +32,9 @@ func(s Store) Manifest(job,op string)(origingrant.Manifest,error){
 }
 
 func manifestRoot(root *os.Root,job string,published bool)(origingrant.Manifest,error){
+ return manifestRootBudget(root,job,published,nil)
+}
+func manifestRootBudget(root *os.Root,job string,published bool,budget *observationBudget)(origingrant.Manifest,error){
 	var result origingrant.Manifest
 	h:=sha256.New()
 	_,_=io.WriteString(h,"GMAG-MANIFEST-V1\n")
@@ -44,6 +47,7 @@ func manifestRoot(root *os.Root,job string,published bool)(origingrant.Manifest,
 	out:=strings.TrimSuffix(job,".mx3")+".out/"
 	e:=fs.WalkDir(root.FS(),".",func(name string,d fs.DirEntry,err error)error{
 		if err!=nil{return err}
+		if err=budget.entry();err!=nil{return err}
 		if name=="."{return nil}
 		if published&&(name=="exitstatus"||name=="duration"||name=="start"||name=="stdout.txt"||name==receiptName){if d.IsDir(){return ErrScope};return nil}
 		if _,_,err=Scope(job,"read",out+name);err!=nil{return err}
@@ -55,7 +59,7 @@ func manifestRoot(root *os.Root,job string,published bool)(origingrant.Manifest,
 		if !info.Mode().IsRegular(){return ErrScope}
 		f,err:=root.Open(filepath.FromSlash(name));if err!=nil{return err}
 		ch:=sha256.New()
-		n,err:=io.Copy(ch,f)
+		n,err:=io.Copy(ch,budget.reader(f))
 		err=errors.Join(err,f.Close())
 		if err!=nil{return err}
 		if n!=info.Size(){return errors.New("staged file size changed")}
