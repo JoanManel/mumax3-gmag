@@ -38,9 +38,11 @@ func validNative(n simprocess.ContainmentIdentity)bool{
   boot:=strings.ReplaceAll(n.BootID,"-","")
   dev,de:=strconv.ParseUint(n.Device,10,64)
   ino,ie:=strconv.ParseUint(n.Inode,10,64)
-  return len(n.BootID)==36&&validHex(boot,16)&&de==nil&&ie==nil&&ino>0&&strconv.FormatUint(dev,10)==n.Device&&strconv.FormatUint(ino,10)==n.Inode
+  return n.ObjectNonce==""&&len(n.BootID)==36&&validHex(boot,16)&&de==nil&&ie==nil&&ino>0&&strconv.FormatUint(dev,10)==n.Device&&strconv.FormatUint(ino,10)==n.Inode
  case "windows-job-object-lifetime":
-  return n.BootID==""&&n.Device==""&&n.Inode==""
+  return n.BootID==""&&n.Device==""&&n.Inode==""&&n.ObjectNonce==""
+ case "windows-named-job-v1":
+  return n.BootID==""&&n.Device==""&&n.Inode==""&&validHex(n.ObjectNonce,16)
  }
  return false
 }

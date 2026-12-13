@@ -37,6 +37,7 @@ type authority interface {
 // handle. Windows unnamed objects cannot be recovered by this identifier.
 type ContainmentIdentity struct {
  Kind, BootID, Device, Inode string
+ ObjectNonce string `json:",omitempty"`
 }
 
 func validOperation(id string)bool{
