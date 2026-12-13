@@ -14,7 +14,6 @@ import (
 
  "github.com/mumax/3/cmd/mumax3-server/internal/controlhttp"
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
- "github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
 )
 
 func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,caFiles ...string){
@@ -24,6 +23,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  barrier:=t.TempDir()
  addr:="127.0.0.1:"+freePort(t)
  settings:=workerSettings{
+  Mode:"standalone",
   Database:filepath.Join(private,"worker.sqlite3"),NvidiaSMI:mock,Executable:mock,WorkDir:t.TempDir(),SpoolDir:t.TempDir(),CgroupRoot:os.Getenv("GMAG_CGROUP_TEST_ROOT"),
   Listen:addr,AdminToken:strings.Repeat("e",64),UUIDs:[]string{fixtureGPU},
   Origins:[]configuredOrigin{{Address:origin,OriginID:id,Worker:"worker-a",Credential:testWorker}},
@@ -67,7 +67,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
   v=r
   return e==nil&&code==200&&len(v.GPUs)==1
  })
- if !v.GPUs[0].Drained||v.GPUs[0].Enabled{t.Fatal(v)}
+ if v.ManualReadOnly||!v.GPUs[0].Drained||v.GPUs[0].Enabled{t.Fatal(v)}
  if _,e=os.Stat(filepath.Join(barrier,"started"));!os.IsNotExist(e){t.Fatal("disabled worker started",e)}
  if code,_,e:=call("GET","/control/v1/status","",nil);e!=nil||code!=401{t.Fatal(code,e)}
  enable:=true
@@ -78,7 +78,8 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  })
  code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
  if e!=nil||code!=200||v.GPUs[0].Activity!=gpucontrol.Running{t.Fatal(code,v,e)}
- code,v,e=call("POST","/control/v1/drain-all",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision})
+ disable:=false
+ code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&disable})
  if e!=nil||code!=200||v.GPUs[0].Drained||v.GPUs[0].Enabled{t.Fatal(code,v,e)}
  if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
  eventually(t,"automatic worker publication and drain",15*time.Second,func()bool{
@@ -92,17 +93,22 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  if _,e=os.Stat(filepath.Join(root,"user","nested","k.out"));!os.IsNotExist(e){t.Fatal("unexpected second publication",e)}
  code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
  if e!=nil||code!=200||!v.GPUs[0].Drained||v.GPUs[0].Token!=(gpucontrol.Token{}){t.Fatal(code,v,e)}
- var ca []byte
- if len(caFiles)==1{ca,e=peertransport.ReadCA(caFiles[0]);if e!=nil{t.Fatal(e)}}
- scheme,tr,e:=peertransport.New(origin,ca);if e!=nil{t.Fatal(e)}
- defer tr.CloseIdleConnections()
- b,e:=json.Marshal(originRequest{OriginID:id,OperationID:strings.Repeat("f",32),GPU:fixtureGPU});if e!=nil{t.Fatal(e)}
- req,e:=http.NewRequest("POST",scheme+"://"+origin+"/gmag/v1/grant",bytes.NewReader(b));if e!=nil{t.Fatal(e)}
- req.Header.Set("Authorization","Bearer "+testWorker)
- resp,e:=peertransport.Client(tr,5*time.Second).Do(req);if e!=nil{t.Fatal(e)}
- defer resp.Body.Close()
- var reply originReply
- if e=json.NewDecoder(resp.Body).Decode(&reply);e!=nil||resp.StatusCode!=200||reply.Record==nil||reply.Record.Job!="user/nested/k.mx3"{t.Fatal("second input not available after drain",reply,e)}
+ // The second input must remain available, and re-enabling the same GPU
+ // must permit a new protected execution with verified result publication.
+ code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&enable})
+ if e!=nil||code!=200{t.Fatal(code,v,e)}
+ eventually(t,"standalone re-enabled worker publishes second job",15*time.Second,func()bool{
+  data,e:=os.ReadFile(filepath.Join(root,"user","nested","k.out","mock-result.txt"))
+  if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){return false}
+  code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
+  return e==nil&&code==200&&r.GPUs[0].Eligible
+ })
+ eventually(t,"standalone second disable",5*time.Second,func()bool{
+  code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
+  if e!=nil||code!=200{return false}
+  code,r,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:r.Session,Revision:r.Revision,UUID:fixtureGPU,Enabled:&disable})
+  return e==nil&&code==200&&r.GPUs[0].Drained
+ })
 
- t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, drain and no second publication verified")
+ t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, per-GPU disable, verified publication, drain and re-enable verified")
 }
