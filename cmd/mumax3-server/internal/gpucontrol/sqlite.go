@@ -113,7 +113,7 @@ func (s *sqliteStore) initialize(core *Manager) error {
 	}
 	for _, d := range core.Snapshot() {
 		if s.version >= 3 {
-			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled,managed,external_allowed) VALUES (?,?,0,?,0)", d.Identity.UUID, d.Identity.Slot, d.managed)
+			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled,managed,external_allowed) VALUES (?,?,?,?,0)", d.Identity.UUID, d.Identity.Slot, d.Enabled, d.managed)
 		} else {
 			_, err = tx.Exec("INSERT INTO gpus(uuid,slot,enabled) VALUES (?,?,0)", d.Identity.UUID, d.Identity.Slot)
 		}
