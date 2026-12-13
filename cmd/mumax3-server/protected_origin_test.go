@@ -228,7 +228,14 @@ func TestHostedProtectedOrigin(t *testing.T){
 	call("POST","/gmag/v1/publish",testOther,req(4),409)
 	call("POST","/gmag/v1/publish",testAdmin,req(4),403)
 	call("POST","/gmag/v1/publish",testWorker,req(1),409)
-	published:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
+	call("POST","/gmag/v1/verify-pending-publication",testOther,req(4),409)
+ call("POST","/gmag/v1/verify-pending-publication",testAdmin,req(4),403)
+ call("POST","/gmag/v1/verify-pending-publication",testWorker,req(1),409)
+ pendingCheck:=call("POST","/gmag/v1/verify-pending-publication",testWorker,req(4),200)
+ if pendingCheck.Record==nil||*pendingCheck.Record!=*sealed.Record{t.Fatal(pendingCheck)}
+ if _,e=os.Stat(filepath.Join(root,"user","nested","c.out"));!os.IsNotExist(e){t.Fatal("preview published files",e)}
+ published:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
+ call("POST","/gmag/v1/verify-pending-publication",testWorker,req(4),409)
 	if published.Record==nil||published.Record.State!=origingrant.Completed||published.Record.Manifest!=sealed.Record.Manifest{t.Fatal(published)}
 	again:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
 	if again.Record==nil||*again.Record!=*published.Record{t.Fatal(again)}
