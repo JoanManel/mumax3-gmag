@@ -350,3 +350,5 @@ U2b checkpoint 967243855fbfcf3214da0bd94328d928ad21516b passed CI 49167590928. A
 
 ## Physical pilot preparation
 U3 checkpoint 020e5105385e1e550711c4dbf1e74867451c6ab9 passed native and real Chromium synthetic UI CI 49168249822. Operator requests physical window on 2026-12-14, ANA first, then three hosts. Prepare separate private pilot roots, foreground origin/worker, safe rollback, explicit TLS origins, UUID enrollment, no production queue migration or automatic service changes. Pilot helper and native CI artifact packaging; verify candidate CI before use. No real GPU results or authorization to change laboratory equipment yet. See physical-pilot.md. Managed testing conditional on GPUadmin readiness; managed continuity recovery remains blocked.
+
+Pilot follow-up: explicit -worker-preflight checks real native containment creation/attachment/empty cleanup using a closed launcher gate, without GPU probe, simulator, DB or admission. Native tests and helper smoke included. No ordinary startup change. Candidate must pass both native CI jobs before binary use.

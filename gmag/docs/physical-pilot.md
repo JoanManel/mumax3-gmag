@@ -99,7 +99,10 @@ Keep the origin console open. In a second PowerShell, set the same variables
 ```powershell
 python "$Kit/pilot.py" invite --root "$Origin" --worker ana
 python "$Kit/pilot.py" worker --root "$Worker" --engine "$Engine" --gpu "$GPU" --invite "$Origin/invites/ana.json"
+& $Server -worker-config "$Worker/worker.json" -worker-preflight
+if ($LASTEXITCODE -ne 0) { throw "Containment preflight failed; stop" }
 & $Server -worker-config "$Worker/worker.json" -worker-init
+if ($LASTEXITCODE -ne 0) { throw "Worker initialization failed; stop" }
 & $Server -worker-config "$Worker/worker.json"
 ```
 
@@ -200,8 +203,7 @@ printf '%s\n' "$$" > "$CG/pilot-processes/cgroup.procs" || exit 1
 
 Check cgroup ownership/delegation, no unrelated processes, and record the
 exact path. If delegation, clone3 or containment fails, stop; Linux is not
-accepted and do not weaken containment. Worker initialization checks the
-cgroup filesystem but the first real contained run verifies the launch.
+accepted and do not weaken containment. Run -worker-config <absolute JSON> -worker-preflight before initialization on every host; it starts only the trusted bootstrap with a closed gate and verifies native attachment and empty-tree cleanup without any GPU/engine or database activity. It is not a physical GPU test.
 
 For a three-host pilot choose one reachable origin (e.g. on Linux), distinct
 test port 35460 and explicit private IP. Use a NEW origin root, not the ANA
@@ -286,7 +288,7 @@ private file; restrict its directory and file to the intended service account
 per the runtime's Windows/Linux checks, independently of other tokens. Witness
 parent must exist outside worker DB parent; retain independently. Use
 pilot.py worker --mode managed --enrollment <private enrollment JSON> with
-the normal engine, UUID, invite and cgroup arguments; then initialize once,
+the normal engine, UUID, invite and cgroup arguments; then run the containment preflight, initialize once,
 start and query the local coordination endpoint through GPUadmin. Bootstrap
 recipient lineage using the approved independent enrollment procedure, never
 accept arbitrary identity substitution. Verify external deny, native eligibility,

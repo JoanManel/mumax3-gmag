@@ -27,6 +27,7 @@ import (
 
 var workerConfigPath=flag.String("worker-config","","Private absolute JSON configuration for controlled worker mode")
 var managedRecoveryInspect=flag.Bool("managed-recovery-inspect",false,"Inspect the stopped original managed worker state without starting authority")
+var workerPreflight=flag.Bool("worker-preflight",false,"Verify native containment with a closed launcher gate; no engine, GPU probe or DB changes")
 var workerInitialize=flag.Bool("worker-init",false,"Explicit maintenance initialization of worker DB; probes configured GPUs then exits")
 
 type configuredOrigin struct {
@@ -114,6 +115,11 @@ func runControlledWorker()error{
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
   origins=append(origins,c)
  }
+ if *workerPreflight{
+  if e=simprocess.ProbeContainment(settings.CgroupRoot,settings.WorkDir,env);e!=nil{return e}
+  fmt.Println("Native containment preflight passed; no simulator or GPU probe executed")
+  return nil
+ }
  if mode=="managed"{return runManagedWorker(settings,env,origins,probe,request,heartbeat,poll)}
  // Explicit initialization is the only mode that probes CUDA. Ordinary
  // startup checks inventory without starting the simulator.
@@ -165,13 +171,14 @@ func runControlledWorker()error{
 // Reject conflicting mode flags before the legacy root lock or peer scan.
 func checkWorkerFlags()error{
  if *workerConfigPath==""{
-  if *workerInitialize||*managedRecoveryInspect{return errors.New("worker maintenance requires -worker-config")}
+  if *workerInitialize||*managedRecoveryInspect||*workerPreflight{return errors.New("worker maintenance requires -worker-config")}
   return nil
  }
+ if *workerPreflight&&(*workerInitialize||*managedRecoveryInspect||flag.NArg()!=0){return errors.New("worker preflight is exclusive")}
  if *managedRecoveryInspect&&(*workerInitialize||flag.NArg()!=0){return errors.New("managed recovery inspection cannot initialize or accept extra arguments")}
  if *protectedDB!=""||*protectedInit||*protectedCredentials!=""{return errors.New("worker and origin modes require separate invocations")}
  var unexpected string
- flag.Visit(func(f *flag.Flag){if f.Name!="worker-config"&&f.Name!="worker-init"&&f.Name!="managed-recovery-inspect"{unexpected=f.Name}})
+ flag.Visit(func(f *flag.Flag){if f.Name!="worker-config"&&f.Name!="worker-init"&&f.Name!="managed-recovery-inspect"&&f.Name!="worker-preflight"{unexpected=f.Name}})
  if unexpected!=""{return fmt.Errorf("worker mode does not accept -%s",strings.TrimSpace(unexpected))}
  return nil
 }

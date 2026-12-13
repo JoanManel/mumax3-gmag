@@ -100,6 +100,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Native pilot helper smoke
+        if: github.ref == 'refs/heads/gmag/physical-pilot'
+        shell: bash
+        run: python gmag/tools/pilot/test_pilot.py "$RUNNER_TEMP/server.exe" "$RUNNER_TEMP/mock.exe"
       - name: Package native physical pilot candidate
         if: github.ref == 'refs/heads/gmag/physical-pilot'
         shell: bash

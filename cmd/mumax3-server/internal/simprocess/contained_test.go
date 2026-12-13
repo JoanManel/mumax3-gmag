@@ -121,3 +121,13 @@ func TestContainedRecorderFailureDoesNotOpenGate(t *testing.T){
  if !called||!errors.Is(e,injected)||!r.StartedAt.IsZero(){t.Fatal(called,r,e)}
  if _,e=os.Stat(filepath.Join(dir,"descendant-started"));!os.IsNotExist(e){t.Fatal("simulator started after rejected gate",e)}
 }
+
+func TestContainedPreflight(t *testing.T){
+ root:=os.Getenv("GMAG_CGROUP_TEST_ROOT")
+ if runtime.GOOS=="linux"&&root==""{t.Skip("requires explicit disposable cgroup v2 parent")}
+ if runtime.GOOS!="windows"&&runtime.GOOS!="linux"{t.Skip("unsupported")}
+ dir:=t.TempDir()
+ env:=append(os.Environ(),"GMAG_CONTAIN_TEST_ROLE=child","GMAG_CONTAIN_TEST_BARRIER="+dir)
+ if e:=ProbeContainment(root,dir,env);e!=nil{t.Fatal(e)}
+ if _,e:=os.Stat(filepath.Join(dir,"descendant-started"));!os.IsNotExist(e){t.Fatal("preflight launched fixture",e)}
+}
