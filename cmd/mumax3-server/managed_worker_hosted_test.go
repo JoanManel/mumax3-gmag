@@ -156,7 +156,12 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
 	time.Sleep(1200*time.Millisecond)
 	if _,e=os.Stat(filepath.Join(root,"user","nested","n.out"));!os.IsNotExist(e){t.Fatal("managed deny admitted second job",e)}
+	// The single-job mock barrier is reset only after verified drain.
+	if e=os.Remove(filepath.Join(barrier,"started"));e!=nil{t.Fatal(e)}
+	if e=os.Remove(filepath.Join(barrier,"release"));e!=nil{t.Fatal(e)}
 	post("grant","55555555-6666-7777-8888-999999999999","2")
+	eventually(t,"managed second mock starts",10*time.Second,func()bool{_,e:=os.Stat(filepath.Join(barrier,"started"));return e==nil})
+	if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
 	eventually(t,"managed regrant publishes second job",15*time.Second,func()bool{
 		b,e:=os.ReadFile(filepath.Join(root,"user","nested","n.out","mock-result.txt"))
 		if e!=nil||!strings.Contains(string(b),"SYNTHETIC TEST ONLY"){return false}
