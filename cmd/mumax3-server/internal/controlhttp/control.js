@@ -4,7 +4,7 @@ let token="",view=null,busy=false,epoch=0;
 function msg(s){el("message").textContent=s;}
 function render(){
  el("rows").replaceChildren();
- el("drain").disabled=busy||!view||view.Stopping||!view.GPUs.length||view.GPUs.some(g=>!g.Healthy);
+ el("drain").disabled=busy||!view||view.Stopping||view.ManualReadOnly||!view.GPUs.length||view.GPUs.some(g=>!g.Healthy);
  if(!view)return;
  for(const g of view.GPUs){
   const tr=document.createElement("tr");
@@ -12,8 +12,8 @@ function render(){
    const td=document.createElement("td");td.textContent=s;tr.append(td);
   }
   const td=document.createElement("td"),b=document.createElement("button");
-  b.textContent=g.Enabled?"Disable":"Enable";
-  b.disabled=busy||view.Stopping||!g.Healthy;
+  b.textContent=view.ManualReadOnly?"Managed (read-only)":g.Enabled?"Disable":"Enable";
+  b.disabled=busy||view.Stopping||view.ManualReadOnly||!g.Healthy;
   b.onclick=()=>mutate("permission",{UUID:g.Identity.UUID,Enabled:!g.Enabled});td.append(b);tr.append(td);el("rows").append(tr);
  }
 }
@@ -27,12 +27,12 @@ async function request(route,body){
 async function refresh(){
  if(!token||busy)return;
  const generation=epoch;busy=true;render();
- try{const v=await request("status");if(generation===epoch){view=v;msg("Connected.");}}
+ try{const v=await request("status");if(generation===epoch){view=v;msg(v.ManualReadOnly?"Connected. Allocation is managed externally.":"Connected.");}}
  catch(e){if(generation===epoch){view=null;msg(e.message);}}
  finally{busy=false;render();}
 }
 async function mutate(route,body){
- if(busy||!view||!token)return;
+ if(busy||!view||!token||view.ManualReadOnly)return;
  const generation=epoch;busy=true;
  const command={Session:view.Session,Revision:view.Revision,...body};
  render();
