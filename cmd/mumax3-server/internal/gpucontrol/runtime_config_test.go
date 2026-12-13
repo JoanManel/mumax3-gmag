@@ -22,7 +22,7 @@ func runtimeFixture(t *testing.T) (EffectiveWorker, CoordinationOptions, []Ident
 		env = append(env, "SystemRoot=C:\\Windows")
 	}
 	w := EffectiveWorker{Database: path, NvidiaSMI: probe, Executable: exe, WorkDir: root, SpoolDir: root, AdminListen: "127.0.0.1:8124", AdminToken: strings.Repeat("cd", 32), UUIDs: []string{wireA, wireB}, Environment: env, Origins: []EffectiveOrigin{{Address: "127.0.0.1:8125", OriginID: strings.Repeat("1", 32), Worker: "worker", Credential: strings.Repeat("ef", 32)}}, ProbeTimeout: time.Second, RequestTimeout: time.Second, HeartbeatInterval: time.Second, PollInterval: time.Second}
-	o := CoordinationOptions{Marker: marker, Listen: testCoordAddress, CredentialFile: filepath.Join(root, "token"), AuthorityID: s.AuthorityID, AuthorityLineage: s.AuthorityLineage, RecipientID: s.RecipientID, HostID: s.HostID, Profiles: s.Profiles, Access: []CoordinationProfileAccess{{"Profile-A", false, true}}, MaxBodyBytes: 8192, MaxIdentifierBytes: 128}
+	o := CoordinationOptions{Marker: marker, Listen: testCoordAddress, CredentialFile: filepath.Join(root, "token"), AuthorityID: s.AuthorityID, AuthorityLineage: s.AuthorityLineage, RecipientID: s.RecipientID, HostID: s.HostID, Profiles: s.Profiles, Access: []CoordinationProfileAccess{{"Profile-A", false, true}}, NativeEnabledUUIDs: []string{}, MaxBodyBytes: 8192, MaxIdentifierBytes: 128}
 	return w, o, ids
 }
 func TestEffectiveWorkerFingerprint(t *testing.T) {
@@ -52,7 +52,7 @@ func TestEffectiveWorkerFingerprint(t *testing.T) {
 	_, e = effectiveFingerprint(w, o, ids, testCoordToken)
 	expect(t, e, ErrIdentity)
 }
-func TestPrepareManagedWorkerFrozenAndDenyOnly(t *testing.T) {
+func TestPrepareManagedWorkerFrozenAndExplicitGrant(t *testing.T) {
 	w, o, ids := runtimeFixture(t)
 	p, e := prepareManagedWorker(w, o, ids, testCoordToken)
 	require(t, e)
@@ -67,8 +67,16 @@ func TestPrepareManagedWorkerFrozenAndDenyOnly(t *testing.T) {
 	}
 	w, o, ids = runtimeFixture(t)
 	o.Access[0].Grant = true
+	o.NativeEnabledUUIDs = nil
 	_, e = prepareManagedWorker(w, o, ids, testCoordToken)
 	expect(t, e, ErrBlocked)
+	o.NativeEnabledUUIDs = []string{wireA}
+	_, e = prepareManagedWorker(w, o, ids, testCoordToken)
+	require(t, e)
+	o.NativeEnabledUUIDs = []string{wireA, wireA}
+	_, e = prepareManagedWorker(w, o, ids, testCoordToken)
+	expect(t, e, ErrIdentity)
+	o.NativeEnabledUUIDs = []string{}
 	o.Access[0].Grant = false
 	_, e = prepareManagedWorker(w, o, ids, w.AdminToken)
 	expect(t, e, ErrIdentity)
@@ -80,17 +88,18 @@ func TestPrepareManagedWorkerFrozenAndDenyOnly(t *testing.T) {
 }
 func TestPreparedManagedRuntimeProtected(t *testing.T) {
 	w, o, ids := runtimeFixture(t)
+	o.NativeEnabledUUIDs = []string{wireA, wireB}
 	p, e := prepareManagedWorker(w, o, ids, testCoordToken)
 	require(t, e)
 	require(t, p.Initialize())
 	expect(t, p.Initialize(), ErrIdentity)
-	r, e := p.Open()
+	r, e := p.Open(func() error { return nil })
 	require(t, e)
 	defer func() { _ = r.Close() }()
 	coordCall(t, r.Handler(), "GET", coordinationPrefix+"status", testCoordToken, nil, 200)
-	require(t, r.Manager().SetEnabled(wireA, true))
-	require(t, r.Manager().SetEnabled(wireB, true))
-	op := wireOp(t, r.Manager(), "grant", "33333333-4444-5555-6666-777777777777", "2")
+	expect(t, r.Manager().SetEnabled(wireA, false), ErrBlocked)
+	expect(t, r.Manager().DrainAll(), ErrBlocked)
+	op := wireOp(t, r.Manager(), "grant", "33333333-4444-5555-6666-777777777777", "0")
 	coordCall(t, r.Handler(), "POST", coordinationPrefix+"permission", testCoordToken, wireRaw(t, op), 403)
 	op["action"] = "deny"
 	coordCall(t, r.Handler(), "POST", coordinationPrefix+"permission", testCoordToken, wireRaw(t, op), 200)
@@ -100,11 +109,11 @@ func TestPreparedManagedRuntimeProtected(t *testing.T) {
 	w.PollInterval = 2 * time.Second
 	changed, e := prepareManagedWorker(w, o, ids, testCoordToken)
 	require(t, e)
-	_, e = changed.Open()
+	_, e = changed.Open(func() error { return nil })
 	if e == nil {
 		t.Fatal("changed effective config opened authority")
 	}
-	r, e = p.Open()
+	r, e = p.Open(func() error { return nil })
 	require(t, e)
 	require(t, r.Close())
 }
