@@ -39,18 +39,22 @@ type RecoveryDevice struct {
 	Log, Report, Receipt string
 }
 
-// RecoveryInspector retains only non-secret peer descriptors. Credentials,
+// RecoveryInspector retains frozen configured origin credentials in memory for
+// explicitly requested queries. Credentials,
 // arbitrary persisted peer JSON, diagnostic text and private paths are never
-// returned. No networking, simulator probes or file-content reads occur.
+// returned. Inspect itself does no networking, probes or file-content reads.
 type RecoveryInspector struct {
 	manager *gpucontrol.DurableManager
 	spool string
 	peers []peerDescriptor
+	origins []Config
+	querySlot chan struct{}
 }
 
 func NewRecoveryInspector(m *gpucontrol.DurableManager, spool string, origins []Config) *RecoveryInspector {
-	i := &RecoveryInspector{manager: m, spool: spool}
+	i := &RecoveryInspector{manager: m, spool: spool, querySlot:make(chan struct{},1)}
 	for _, cfg := range origins {
+		i.origins=append(i.origins,Config{Origin:cfg.Origin,OriginID:cfg.OriginID,Worker:cfg.Worker,Credential:cfg.Credential,CAPEM:append([]byte(nil),cfg.CAPEM...),RequestTimeout:cfg.RequestTimeout})
 		scheme := "http"
 		if len(cfg.CAPEM) != 0 { scheme = "https" }
 		i.peers = append(i.peers, peerDescriptor{Protocol:"protected-v1", Address:cfg.Origin,

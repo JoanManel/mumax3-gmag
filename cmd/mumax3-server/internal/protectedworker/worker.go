@@ -94,6 +94,9 @@ type client struct {
 }
 
 func(c client) call(route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
+ return c.callContext(context.Background(),route,req,exit,evidence...)
+}
+func(c client) callContext(ctx context.Context,route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
 	var out origingrant.Reply
 	in:=origingrant.TerminalRequest{OriginID:req.OriginID,OperationID:req.OperationID,GPU:req.GPU,ExitStatus:exit}
 	if len(evidence)==1{in.Evidence=&evidence[0]}
@@ -105,7 +108,7 @@ func(c client) call(route string,req origingrant.Request,exit *int,evidence ...o
 		if e!=nil{return origingrant.Record{},e}
 	}
 	u:=url.URL{Scheme:c.scheme,Host:c.cfg.Origin,Path:"/gmag/v1/"+route}
-	r,e:=http.NewRequestWithContext(context.Background(),http.MethodPost,u.String(),bytes.NewReader(body))
+	r,e:=http.NewRequestWithContext(ctx,http.MethodPost,u.String(),bytes.NewReader(body))
 	if e!=nil{return origingrant.Record{},e}
 	r.Header.Set("Authorization","Bearer "+c.cfg.Credential)
 	r.Header.Set("Content-Type","application/json")

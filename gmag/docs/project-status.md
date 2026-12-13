@@ -277,3 +277,6 @@ Topic branch gmag/recovery-diagnostics stacked on PR #5 at 38b00de1c1f48ea67b48f
 
 ## R1a validation and R1b offline candidate — 2026-12-13
 R1a exact head 3c7626fc687b41e936202c9eab6217239d5cca8e passed CI 49148016284 on Linux (151188146182) and Windows (151188146539), including native hosted workload and Linux managed process/containment/race tests. R1b adds an exclusive detached snapshot inspector to the same executable; see [recovery diagnostics](recovery-diagnostics.md). It never opens runtime authority, does not repair hot journals, and cannot certify a copied DB's original identity. Native candidate tests required. No changes to permission, schema, external protocol or production.
+
+## R1b validation and R2a origin evidence — 2026-12-13
+R1b exact head 1fe107b3c71201f2fa3b6ac777dc230bf33d8822 passed CI 49150777621 on Linux (151196916178) and Windows (151196916441), including native executable tests. R2a adds an explicit authenticated local single-operation origin observation using the existing protected query endpoint, frozen configured peer identity and bounded timeout. No grant, publication, permission or recovery mutation. See [R2a origin evidence](recovery-origin-evidence.md). Candidate CI required. R2b spool content and R2c process/final output verification remain pending.
