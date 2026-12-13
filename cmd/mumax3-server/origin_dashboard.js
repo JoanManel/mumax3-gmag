@@ -2,10 +2,26 @@
 const el=id=>document.getElementById(id);
 let token="",generation=0,busy=false,next="",loaded=0;
 const groups=new Map(),seen=new Set(),opened=new Set();
+const browseEpoch=new WeakMap();
+function filterLoaded(){
+ const query=el("filter").value.trim().toLowerCase(),state=el("state-filter").value;
+ let matches=0;
+ for(const g of groups.values()){
+  let count=0;
+  for(const item of g.jobs){
+   const visible=(!query||item.job.Job.toLowerCase().includes(query))&&(!state||item.job.State===state);
+   item.row.hidden=!visible;if(item.panel)item.panel.hidden=!visible;
+   if(visible){count++;matches++;}
+  }
+  g.details.hidden=count===0;
+ }
+ el("matches").textContent=matches+" of "+loaded+" loaded jobs match";
+}
+el("filter").oninput=filterLoaded;el("state-filter").onchange=filterLoaded;
 function msg(text){el("message").textContent=text;}
 function clear(){
  for(const [name,g] of groups){if(g.details.open)opened.add(name);else opened.delete(name);}
- groups.clear();seen.clear();el("users").replaceChildren();next="";loaded=0;el("progress").textContent="";el("counts").textContent="Not connected.";el("more").hidden=true;
+ groups.clear();seen.clear();el("users").replaceChildren();next="";loaded=0;el("progress").textContent="";el("counts").textContent="Not connected.";el("more").hidden=true;filterLoaded();
 }
 function cell(row,tag,text){const c=document.createElement(tag);c.textContent=text;row.append(c);return c;}
 function append(job){
@@ -17,19 +33,20 @@ function append(job){
   summary.textContent=job.User;details.open=opened.has(job.User);wrap.className="table-wrap";
   for(const name of ["Job","Recorded state","Input","Output directory","Duration"])cell(tr,"th",name);
   head.append(tr);table.append(head,body);wrap.append(table);details.append(summary,wrap);el("users").append(details);
-  g={details,body};groups.set(job.User,g);
+  g={details,body,jobs:[]};groups.set(job.User,g);
  }
  const tr=document.createElement("tr");
  for(const value of [job.Job,job.State,job.InputPresent?"Present":"Not observed",job.OutputPresent?"Present":"Not observed",job.DurationNS])cell(tr,"td",value);
  g.body.append(tr);loaded++;
+ const item={job,row:tr,panel:null};g.jobs.push(item);
  if(job.OutputPresent&&["completed","failed","output_unverified"].includes(job.State)){
   const button=document.createElement("button");button.textContent="Browse results";
   tr.children[3].append(button);
   let panel=null;
   button.onclick=()=>{
-   if(panel){panel.remove();panel=null;button.textContent="Browse results";return;}
+   if(panel){panel.remove();panel=null;item.panel=null;button.textContent="Browse results";return;}
    panel=document.createElement("tr");const td=cell(panel,"td","");td.colSpan=5;
-   tr.after(panel);button.textContent="Close results";
+   tr.after(panel);item.panel=panel;button.textContent="Close results";
    browse(job.Job,td,"","");
   };
  }
@@ -39,12 +56,13 @@ async function load(reset){
  if(reset)clear();
  const current=generation;busy=true;el("more").disabled=true;el("refresh").disabled=true;
  try{
-  const res=await fetch("/gmag/v1/dashboard-history",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({After:next,Limit:100}),cache:"no-store"});
+  const res=await fetch("/gmag/v1/dashboard-history",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({After:next,Limit:100}),cache:"no-store",signal:AbortSignal.timeout(35000)});
   if(!res.ok)throw Error("History unavailable ("+res.status+").");
   const data=await res.json();
   if(current!==generation)return;
   if(data.Protocol!=="gmag-mumax-origin-history/1")throw Error("Unexpected history protocol.");
   for(const job of data.Jobs)append(job);
+  filterLoaded();
   next=data.Next;
   el("counts").textContent=Object.entries(data.Counts).map(([state,count])=>state+": "+count).join(" · ")||"No jobs observed.";
   el("progress").textContent=loaded+" loaded; "+data.Total+" observed at "+data.ObservedAt+". Pages are live observations; refresh for changes.";
@@ -52,24 +70,25 @@ async function load(reset){
  }catch(e){if(current===generation){clear();msg(e.message);}}
  finally{busy=false;el("more").disabled=false;el("refresh").disabled=!token;if(current!==generation&&token)load(true);}
 }
-el("connect").onclick=()=>{generation++;token=el("token").value;el("token").value="";clear();opened.clear();load(true);};
-el("disconnect").onclick=()=>{generation++;token="";el("token").value="";clear();opened.clear();el("refresh").disabled=true;msg("Disconnected.");};
+el("connect").onclick=()=>{generation++;token=el("token").value;el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";load(true);};
+el("disconnect").onclick=()=>{generation++;token="";el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";el("refresh").disabled=true;msg("Disconnected.");};
 el("refresh").onclick=()=>load(true);
 el("more").onclick=()=>load(false);
 
 async function resultRequest(route,body){
- return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store"});
+ return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(35000)});
 }
 async function browse(job,container,dir,after){
  if(!token||!container.isConnected)return;
- const current=generation;
+ const current=generation,sequence=(browseEpoch.get(container)||0)+1;
+ browseEpoch.set(container,sequence);
  container.replaceChildren();
  const label=document.createElement("p");label.textContent="Loading results…";container.append(label);
  try{
   const res=await resultRequest("results",{Job:job,Directory:dir,After:after,Limit:100});
   if(!res.ok)throw Error("Results unavailable ("+res.status+").");
   const data=await res.json();
-  if(current!==generation||!container.isConnected)return;
+  if(current!==generation||!container.isConnected||browseEpoch.get(container)!==sequence)return;
   if(data.Protocol!=="gmag-mumax-origin-results/1"||data.Job!==job||data.Directory!==dir)throw Error("Unexpected result response.");
   label.textContent=job+" / "+(dir||".")+" · "+(data.Evidence==="unverified_legacy_output"?"Unverified historical output":"Completion metadata matches; result bytes not reverified");
   if(dir||after){
@@ -87,14 +106,15 @@ async function browse(job,container,dir,after){
    container.append(line);
   }
   if(data.Next){const b=document.createElement("button");b.textContent="Next files";b.onclick=()=>browse(job,container,dir,data.Next);container.append(b);}
- }catch(e){if(current===generation&&container.isConnected)label.textContent=e.message;}
+ }catch(e){if(current===generation&&container.isConnected&&browseEpoch.get(container)===sequence)label.textContent=e.message;}
 }
 async function downloadResult(job,file,button,limit){
  const current=generation;button.disabled=true;
  try{
   const res=await resultRequest("download",{Job:job,File:file});
   if(!res.ok)throw Error("Download unavailable ("+res.status+").");
-  const size=Number(res.headers.get("Content-Length"));
+  const length=res.headers.get("Content-Length");
+  const size=length===null?NaN:Number(length);
   if(!Number.isSafeInteger(size)||size<0||size>limit)throw Error("Invalid download size.");
   const blob=await res.blob();
   if(blob.size!==size)throw Error("Incomplete download.");

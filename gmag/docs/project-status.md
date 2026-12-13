@@ -344,3 +344,6 @@ U1 checkpoint 240e81b94abb5986fb70cc5a852a8880e9caea09 passed CI 49165498743. Ad
 
 ## U2b result navigation candidate
 U2a checkpoint f150e7ab1419a7933f8c1a77684d2b3332c7709a passed CI 49167003248. Adds authenticated job-scoped final output listing and attachment download, completed metadata matching and explicit unverified historical output. 64 MiB browser cap; no full-tree verification or new authority. U3 browser acceptance pending.
+
+## U3 usability candidate
+U2b checkpoint 967243855fbfcf3214da0bd94328d928ad21516b passed CI 49167590928. Adds explicit loaded-history filters, result response sequencing, browser request timeouts and reproducible real Chromium synthetic fixture. Browser execution and native candidate acceptance required. No GPUadmin API change. Next phase 5 after UI acceptance.

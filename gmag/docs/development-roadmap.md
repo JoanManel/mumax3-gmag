@@ -55,3 +55,5 @@ Phase 4 U1: mode-aware worker dashboard and single-column legacy user history. U
 U2a: protected origin administrator history projection and single-column history page. U2b: authorized result access; U3: real browser acceptance. See ui-requirements.md.
 
 U2b candidate: authenticated read-only job-scoped result navigation; 64 MiB browser download limit, large files via authorized storage. U3 browser acceptance remains. No GPUadmin change.
+
+U3 candidate: loaded-history filters, real-browser fixture and explicit refresh semantics. Actual browser/native acceptance remains separately recorded. Phase 5 joint GPUadmin integration follows.

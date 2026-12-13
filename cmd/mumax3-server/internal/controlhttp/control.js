@@ -50,7 +50,7 @@ function render(){
 async function request(route,body){
  const h={Authorization:"Bearer "+token};
  if(body){h["Content-Type"]="application/json";}
- const r=await fetch("/control/v1/"+route,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store"});
+ const r=await fetch("/control/v1/"+route,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined,cache:"no-store",signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw Error(r.status===409?"State changed; refresh and repeat deliberately.":"Request rejected ("+r.status+").");
  return r.json();
 }
