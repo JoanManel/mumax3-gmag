@@ -58,6 +58,7 @@ func main() {
 	Fatal(checkWorkerFlags())
 	if *workerConfigPath!="" {Fatal(runControlledWorker());return}
 
+	Fatal(configureOriginStartup())
 	rootAuthority, root, rootErr := acquireJobRoot()
 	Fatal(rootErr)
 	defer rootAuthority.Close()

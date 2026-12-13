@@ -3,7 +3,7 @@ Easy-to-use cluster management tool for mumax3, with auto-configuration and web 
 
 # Input files
 
-Upon starting mumax3-server, it scans the current working directory for input files. These should be organised in directories corresponding to user names. E.g.:
+Upon starting mumax3-server, it scans the current working directory for input files by default. In this fork, -jobs-root selects an absolute simulation root independently of the executable and startup directory. The -server-config option selects an external origin JSON configuration (see gmag/docs/server-configuration.md). Controlled workers retain -worker-config. These should be organised in directories corresponding to user names. E.g.:
 
 	john/file1.mx3
 	john/file2.mx3
