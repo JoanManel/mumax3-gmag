@@ -37,6 +37,8 @@ type CoordinationOptions struct {
 	AuthorityID, AuthorityLineage, RecipientID, HostID string
 	Profiles                                           [][]any
 	Access                                             []CoordinationProfileAccess
+	// Explicit native safety eligibility at fresh initialization; nil is legacy deny-only.
+	NativeEnabledUUIDs                                 []string
 	MaxBodyBytes                                       int64
 	MaxIdentifierBytes                                 int
 }
@@ -145,6 +147,26 @@ func binaryFingerprint(path string) ([]string, error) {
 	return []string{filepath.Clean(path), resolved, hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// nativeEligibility validates the explicitly configured initial native permission.
+// An empty (non-nil) list is a deliberate native veto for every GPU.
+func nativeEligibility(o CoordinationOptions, inventory []Identity) ([]string, error) {
+	if o.NativeEnabledUUIDs == nil {
+		return nil, nil
+	}
+	known := make(map[string]bool, len(inventory))
+	for _, id := range inventory {
+		known[id.UUID] = true
+	}
+	out := append([]string{}, o.NativeEnabledUUIDs...)
+	sort.Strings(out)
+	for i, uuid := range out {
+		if !known[uuid] || (i > 0 && out[i-1] == uuid) {
+			return nil, ErrIdentity
+		}
+	}
+	return out, nil
+}
+
 func effectiveFingerprint(w EffectiveWorker, o CoordinationOptions, inventory []Identity, token string) (string, error) {
 	if !loopbackAddress(w.AdminListen) || !loopbackAddress(o.Listen) || o.MaxBodyBytes <= 0 || o.MaxIdentifierBytes <= 0 || w.ProbeTimeout <= 0 || w.RequestTimeout <= 0 || w.HeartbeatInterval <= 0 || w.PollInterval < time.Second || len(w.Origins) == 0 || len(w.UUIDs) != len(inventory) || len(inventory) == 0 {
 		return "", ErrIdentity
@@ -230,7 +252,17 @@ func effectiveFingerprint(w EffectiveWorker, o CoordinationOptions, inventory []
 	// Fixed field order, hashes of binaries, trust bundles, credentials and
 	// environment; exact origin/slot order matters for scheduling. Only the
 	// resulting digest is stored with enrollment, not this descriptor.
-	raw, e := json.Marshal([]any{"gmag-mumax-effective-worker/1", runtime.GOOS, runtime.GOARCH, db, marker, filepath.Clean(o.CredentialFile), probe, exe, dirs, w.UUIDs, origins, hashBytes(envRaw), w.AdminListen, admin, o.Listen, o.MaxBodyBytes, o.MaxIdentifierBytes, int64(w.ProbeTimeout), int64(w.RequestTimeout), int64(w.HeartbeatInterval), int64(w.PollInterval), true, ""})
+	native, e := nativeEligibility(o, inventory)
+	if e != nil {
+		return "", e
+	}
+	// Preserve the fingerprint of legacy deny-only configurations. Explicit
+	// native eligibility, including an empty list, creates a distinct enrollment.
+	var initialNative any = ""
+	if native != nil {
+		initialNative = native
+	}
+	raw, e := json.Marshal([]any{"gmag-mumax-effective-worker/1", runtime.GOOS, runtime.GOARCH, db, marker, filepath.Clean(o.CredentialFile), probe, exe, dirs, w.UUIDs, origins, hashBytes(envRaw), w.AdminListen, admin, o.Listen, o.MaxBodyBytes, o.MaxIdentifierBytes, int64(w.ProbeTimeout), int64(w.RequestTimeout), int64(w.HeartbeatInterval), int64(w.PollInterval), true, initialNative})
 	if e != nil {
 		return "", ErrIdentity
 	}
@@ -265,19 +297,29 @@ func prepareManagedWorker(w EffectiveWorker, o CoordinationOptions, inventory []
 	}
 	policy := &coordinationPolicy{TokenSHA256: digest}
 	for _, a := range o.Access {
-		// Development runtime gate: no grant until physical/saga acceptance.
-		if a.Grant {
+		// Grant-capable enrollment requires explicit native eligibility.
+		if a.Grant && o.NativeEnabledUUIDs == nil {
 			return nil, ErrBlocked
 		}
-		policy.Profiles = append(policy.Profiles, profileAccess{a.ProfileID, false, a.Deny})
+		policy.Profiles = append(policy.Profiles, profileAccess{a.ProfileID, a.Grant, a.Deny})
 	}
 	enrollment, e := validateEnrollment(enrollmentSpec{AuthorityID: o.AuthorityID, AuthorityLineage: o.AuthorityLineage, RecipientID: o.RecipientID, HostID: o.HostID, ConfigDigest: fingerprint, Profiles: o.Profiles, Control: policy}, inventory)
+	if e != nil {
+		return nil, e
+	}
+	if len(enrollment.devices) != len(inventory) || len(enrollment.control.access) != len(enrollment.profiles) {
+		return nil, ErrIdentity
+	}
+	enrollment.nativeEnabled, e = nativeEligibility(o, inventory)
 	if e != nil {
 		return nil, e
 	}
 	return &PreparedManagedWorker{database: w.Database, marker: o.Marker, address: o.Listen, inventory: append([]Identity(nil), inventory...), enrollment: enrollment, maxBody: o.MaxBodyBytes, maxIdentifier: o.MaxIdentifierBytes}, nil
 }
 func (p *PreparedManagedWorker) Initialize() error {
+	if p.enrollment.nativeEnabled == nil {
+		return ErrIdentity
+	}
 	for _, path := range []string{p.database, p.marker} {
 		if _, e := os.Lstat(path); !os.IsNotExist(e) {
 			return ErrIdentity
@@ -289,11 +331,20 @@ func (p *PreparedManagedWorker) Initialize() error {
 	}
 	return m.Close()
 }
-func (p *PreparedManagedWorker) Open() (*ManagedWorkerRuntime, error) {
+func (p *PreparedManagedWorker) Open(verify func() error) (*ManagedWorkerRuntime, error) {
+	if verify == nil {
+		return nil, ErrIdentity
+	}
+	if e := verify(); e != nil {
+		return nil, e
+	}
 	m, e := openMode(p.database, p.inventory, p.enrollment.devices, p.enrollment, p.marker)
 	if e != nil {
 		return nil, e
 	}
+	// Freeze the allocation control plane before exposing any runtime caller.
+	m.manualReadOnly = true
+	m.configGuard = verify
 	h, e := newCoordinationHandler(m, p.address, p.maxBody, p.maxIdentifier)
 	if e != nil {
 		return nil, errors.Join(e, m.Close())
@@ -302,11 +353,17 @@ func (p *PreparedManagedWorker) Open() (*ManagedWorkerRuntime, error) {
 }
 
 // ManagedWorkerRuntime owns the protected manager and separate handler. The
-// executable has not mounted it yet. The caller must join the worker loop and
+// executable mounts it explicitly. The caller must join the worker loop and
 // stop listeners before Close; unfinished work prevents a clean checkpoint.
 type ManagedWorkerRuntime struct {
 	manager *DurableManager
 	handler *coordinationHandler
+}
+
+func (r *ManagedWorkerRuntime) VerifyConfiguration() error {
+	r.manager.mu.Lock()
+	defer r.manager.mu.Unlock()
+	return r.manager.checkConfigLocked()
 }
 
 func (r *ManagedWorkerRuntime) Manager() *DurableManager { return r.manager }
