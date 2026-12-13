@@ -59,5 +59,11 @@ func TestHostedOfflineRecoverySnapshot(t *testing.T) {
   files,e:=os.ReadDir(d);if e!=nil{t.Fatal(e)}
   if d==startup&&len(files)!=0||d==dir&&len(files)!=1{t.Fatal("unexpected startup or evidence files",files)}
  }
+ for _,option:=range []string{"-recovery-bundle-seal","-recovery-bundle-verify"}{
+  if out,e=run(option,dir,"-worker-config",filepath.Join(dir,"not-present"));e==nil{t.Fatal("bundle accepted runtime flag",string(out))}
+  if out,e=run(option,"");e==nil{t.Fatal("empty bundle path accepted",string(out))}
+  if out,e=run(option,dir);e!=nil{t.Fatal(option,e,string(out))}
+ }
+ if out,e=run("-recovery-bundle-seal",dir);e==nil{t.Fatal("bundle manifest replaced",string(out))}
  t.Log("offline executable: detached snapshot, exact token, conflicting flags rejected, source and snapshot unchanged")
 }
