@@ -42,3 +42,12 @@ func TestObserveRecoveryDoesNotVerifyOrLatchFault(t *testing.T) {
 	_ = m.ObserveRecovery()
 	require(t,m.Close())
 }
+
+func TestObserveRecoveryRetainsObservedFault(t *testing.T) {
+ _,_,m:=durableFixture(t)
+ require(t,m.store.db.Close())
+ expect(t,m.SetEnabled("GPU-a",true),ErrPersistence)
+ s:=m.ObserveRecovery()
+ if !s.FaultObserved||s.Devices[0].Enabled{t.Fatal(s)}
+ expect(t,m.Close(),ErrPersistence)
+}

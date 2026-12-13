@@ -168,8 +168,23 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         require(status['authority_state'] == 'healthy' and p['logical_drained'] is True and p['blockers'] == [], 'not logically drained')
         require(q['manual_enabled'] is manual and q['external_allowed'] is False and q['effective_allowed'] is False, 'permission mismatch')
 
+    def assert_recovery_diagnostics(self, mode, count):
+        route = '/control/v1/recovery'
+        expect(call(self.admin, self.token, 'GET', route), 401)
+        expect(call(self.admin, self.admin_token, 'POST', route), 405)
+        data = expect(call(self.admin, self.admin_token, 'GET', route), 200)
+        report = json.loads(data)
+        require(report['Protocol'] == 'gmag-mumax-recovery-diagnostics/1'
+                and report['Mode'] == mode and report['TotalDevices'] == count
+                and report['Continuity'] == 'not_checked'
+                and report['ProcessEvidence'] == 'not_checked'
+                and not report['Truncated'], 'unexpected recovery report')
+        require(self.admin_token not in data.decode() and self.token not in data.decode(),
+                'credential disclosed by recovery report')
+
     def assert_manual_read_only(self, admin):
         require(admin['ManualReadOnly'] is True, 'manual interface is not read-only')
+        self.assert_recovery_diagnostics('managed', 1)
         base = {'Session': admin['Session'], 'Revision': admin['Revision']}
         for cmd in (base, {'Session': 'stale-ui', 'Revision': '0'}):
             for enabled in (False, True):
@@ -270,6 +285,7 @@ printf 'initialization-only\\n' >> "$SYNTHETIC_PROBE_LOG"
         else:
             raise AssertionError('standalone process not ready')
         require(first['ManualReadOnly'] is False and len(first['GPUs']) == 2, 'standalone mode or GPU inventory mismatch')
+        self.assert_recovery_diagnostics('standalone', 2)
         require(all(not g['Enabled'] and not g['Eligible'] for g in first['GPUs']), 'standalone initial permission')
         expect(call(self.admin, self.token, 'GET', '/control/v1/status'), 401)
         def set_gpu(gpu, enabled):
