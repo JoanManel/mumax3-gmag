@@ -34,6 +34,13 @@ func TestOfflineRecoveryStandalone(t *testing.T){
  if !bytes.Equal(before,after){t.Fatal("database changed")}
  files,e:=os.ReadDir(dir);require(t,e)
  if len(files)!=1{t.Fatal("inspector created sidecars")}
+ // A detached main DB from WAL mode may omit committed WAL pages.
+ // The immutable inspector must reject that header even without sidecars.
+ walHeader:=append([]byte(nil),before...)
+ walHeader[18],walHeader[19]=2,2
+ require(t,os.WriteFile(dest,walHeader,0600))
+ if _,e=InspectOfflineRecovery(dir);e==nil{t.Fatal("WAL-mode snapshot accepted")}
+ require(t,os.WriteFile(dest,before,0600))
  for _,suffix:=range []string{"-journal","-wal","-shm",".controller.lock"}{
   require(t,os.WriteFile(dest+suffix,[]byte("preserve"),0600))
   if _,e=InspectOfflineRecovery(dir);e==nil{t.Fatal("sidecar accepted",suffix)}

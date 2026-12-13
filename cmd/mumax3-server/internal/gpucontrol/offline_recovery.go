@@ -56,6 +56,16 @@ func checkOfflineFiles(root string) (string,error) {
 	for _,suffix:=range []string{"-journal","-wal","-shm",".controller.lock"} {
 		if _,e=os.Lstat(path+suffix);!os.IsNotExist(e){return "",errors.New("snapshot contains database sidecar or authority lock; preserve it and stop")}
 	}
+	// SQLite header read/write versions must both be rollback-journal mode.
+	// An orphan copy of a WAL-mode database is not a coherent snapshot.
+	f,e:=os.Open(path)
+	if e!=nil{return "",errors.New("cannot read snapshot header")}
+	var header [100]byte
+	_,e=io.ReadFull(f,header[:])
+	closeErr:=f.Close()
+	if e!=nil||closeErr!=nil||string(header[:16])!="SQLite format 3\x00"||header[18]!=1||header[19]!=1{
+		return "",errors.New("snapshot requires a rollback-journal SQLite database")
+	}
 	return path,nil
 }
 
@@ -104,6 +114,17 @@ func InspectOfflineRecovery(root string)(OfflineRecoveryReport,error){
 	if e=q.QueryRow("PRAGMA query_only").Scan(&readOnly);e!=nil||readOnly!=1{return out,invalid}
 	var integrity string
 	if e=q.QueryRow("PRAGMA quick_check").Scan(&integrity);e!=nil||integrity!="ok"{return out,invalid}
+	// Validate the real schema object types before fixed queries. This is not
+	// an import path for untrusted databases.
+	for _,name:=range []string{"metadata","gpus","operations"} {
+		var kind string
+		if e=q.QueryRow("SELECT type FROM sqlite_schema WHERE name=?",name).Scan(&kind);e!=nil||kind!="table"{return out,invalid}
+	}
+	var fkTable string
+	var fkRow sql.NullInt64
+	var fkParent string
+	var fkIndex int
+	if e=q.QueryRow("PRAGMA foreign_key_check").Scan(&fkTable,&fkRow,&fkParent,&fkIndex);e!=sql.ErrNoRows{return out,invalid}
 	var count int
 	if e=q.QueryRow("SELECT count(*) FROM metadata").Scan(&count);e!=nil||count!=1{return out,invalid}
 	var version int
@@ -144,6 +165,10 @@ func InspectOfflineRecovery(root string)(OfflineRecoveryReport,error){
 	if e=rows.Close();e!=nil{return out,invalid}
 	if len(out.Devices)!=min(out.TotalDevices,maxOfflineDevices){return out,invalid}
 	if version==5{
+		for _,name:=range []string{"continuity_checkpoint","effective_enrollment","external_receipts"} {
+			var kind string
+			if e=q.QueryRow("SELECT type FROM sqlite_schema WHERE name=?",name).Scan(&kind);e!=nil||kind!="table"{return out,invalid}
+		}
 		var checkpoint,digest string
 		if e=q.QueryRow("SELECT checkpoint_id,digest FROM continuity_checkpoint WHERE singleton=1").Scan(&checkpoint,&digest);e!=nil||!validID(checkpoint)||!validDigest(digest){return out,invalid}
 		computed,e:=stateDigest(q)
