@@ -1,6 +1,7 @@
 package attemptfs
 
 import (
+	"context"
 	"database/sql"
 	"crypto/sha256"
 	"errors"
@@ -177,4 +178,31 @@ func TestPublicationCompletionPersistenceFailure(t *testing.T){
 	defer l.Close()
 	current,found,e:=l.Lookup(r.Request);if e!=nil||!found||current.State!=origingrant.Installing{t.Fatal(current,e)}
 	final,e:=s.Publish(l,current);if e!=nil||final.State!=origingrant.Completed{t.Fatal(final,e)}
+}
+
+func TestObserveCompletedReadOnly(t *testing.T){
+ s,l,r,db:=publicationFixture(t,0)
+ ctx:=context.Background()
+ if e:=s.ObserveCompleted(ctx,r);e==nil{t.Fatal("sealed accepted")}
+ r,e:=s.Publish(l,r);if e!=nil{t.Fatal(e)}
+ final:=filepath.Join(s.InputRoot,"user","nested","job.out")
+ before,e:=os.ReadFile(db);if e!=nil{t.Fatal(e)}
+ if e=s.ObserveCompleted(ctx,r);e!=nil{t.Fatal(e)}
+ after,e:=os.ReadFile(db);if e!=nil||string(before)!=string(after){t.Fatal("ledger modified",e)}
+ cancelled,cancel:=context.WithCancel(ctx);cancel()
+ if e=s.ObserveCompleted(cancelled,r);e==nil{t.Fatal("cancelled accepted")}
+ tooBig:=r;tooBig.Manifest.Bytes=observationMaxBytes+1
+ if e=s.ObserveCompleted(ctx,tooBig);!errors.Is(e,ErrObservationBudget){t.Fatal(e)}
+ for _,name:=range []string{"result.txt","stdout.txt","duration",receiptName}{
+  p:=filepath.Join(final,name);b,e:=os.ReadFile(p);if e!=nil{t.Fatal(e)}
+  if e=os.WriteFile(p,[]byte("altered"),0600);e!=nil{t.Fatal(e)}
+  if e=s.ObserveCompleted(ctx,r);e==nil{t.Fatal("modified file accepted",name)}
+  if e=os.WriteFile(p,b,0600);e!=nil{t.Fatal(e)}
+ }
+ temp:=filepath.Join(filepath.Dir(final),".gmag-install-"+r.Request.OperationID+".out")
+ if e=os.Mkdir(temp,0700);e!=nil{t.Fatal(e)}
+ if e=s.ObserveCompleted(ctx,r);e==nil{t.Fatal("conflicting installation accepted")}
+ if _,e=os.Stat(temp);e!=nil{t.Fatal("evidence removed",e)}
+ current,found,e:=l.Lookup(r.Request);if e!=nil||!found||current!=r{t.Fatal(current,e)}
+ after,e=os.ReadFile(db);if e!=nil||string(before)!=string(after){t.Fatal("ledger modified",e)}
 }

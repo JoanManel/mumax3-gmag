@@ -232,7 +232,20 @@ func TestHostedProtectedOrigin(t *testing.T){
 	if published.Record==nil||published.Record.State!=origingrant.Completed||published.Record.Manifest!=sealed.Record.Manifest{t.Fatal(published)}
 	again:=call("POST","/gmag/v1/publish",testWorker,req(4),200)
 	if again.Record==nil||*again.Record!=*published.Record{t.Fatal(again)}
-	finalOut:=filepath.Join(root,"user","nested","c.out")
+	call("POST","/gmag/v1/verify-publication",testOther,req(4),409)
+ call("POST","/gmag/v1/verify-publication",testAdmin,req(4),403)
+ call("POST","/gmag/v1/verify-publication",testWorker,req(1),409)
+ verified:=call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
+ if verified.Record==nil||*verified.Record!=*published.Record{t.Fatal(verified)}
+ finalOut:=filepath.Join(root,"user","nested","c.out")
+ file:=filepath.Join(finalOut,"table.txt")
+ original,readErr:=os.ReadFile(file);if readErr!=nil{t.Fatal(readErr)}
+ if e=os.WriteFile(file,[]byte("tampered"),0600);e!=nil{t.Fatal(e)}
+ call("POST","/gmag/v1/verify-publication",testWorker,req(4),503)
+ historical:=call("POST","/gmag/v1/query",testWorker,req(4),200)
+ if historical.Record==nil||*historical.Record!=*published.Record{t.Fatal(historical)}
+ if e=os.WriteFile(file,original,0600);e!=nil{t.Fatal(e)}
+ call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
 	for name,want:=range map[string]string{"table.txt":"row1\nrow2\n","exitstatus":"0","stdout.txt":string(logBytes),"duration":"2500000000"}{
 		b,e:=os.ReadFile(filepath.Join(finalOut,name));if e!=nil||string(b)!=want{t.Fatal(name,string(b),e)}
 	}

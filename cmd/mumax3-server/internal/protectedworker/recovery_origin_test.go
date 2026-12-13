@@ -83,3 +83,44 @@ func TestObservedTerminalRecordIsHistorical(t *testing.T){
  r.Job="other/job.mx3"
  if validObservedRecord(r,s){t.Fatal("wrong job accepted")}
 }
+
+func TestRecoveryPublicationExactReadOnlyRoute(t *testing.T){
+ m,e:=gpucontrol.Initialize(filepath.Join(t.TempDir(),"state.db"),[]gpucontrol.Identity{{UUID:"GPU-a",Slot:0}})
+ if e!=nil{t.Fatal(e)};defer m.Close()
+ id:=strings.Repeat("1",32)
+ secret:=strings.Repeat("ab",32)
+ var rec origingrant.Record
+ var mu sync.Mutex
+ server:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  mu.Lock();defer mu.Unlock()
+  if r.Method!="POST"||r.URL.Path!="/gmag/v1/verify-publication"||r.Header.Get("Authorization")!="Bearer "+secret{t.Error("wrong route")}
+  var in origingrant.ClaimRequest
+  d:=json.NewDecoder(r.Body);d.DisallowUnknownFields()
+  if e:=d.Decode(&in);e!=nil||in.OperationID!=rec.Request.OperationID||in.OriginID!=id||in.GPU!=rec.Request.GPU{t.Error("wrong request",in,e)}
+  _=json.NewEncoder(w).Encode(origingrant.Reply{OriginID:id,Found:true,Record:&rec})
+ }))
+ defer server.Close()
+ cfg:=Config{Origin:strings.TrimPrefix(server.URL,"http://"),OriginID:id,Worker:"worker",Credential:secret,RequestTimeout:time.Second}
+ i:=NewRecoveryInspector(m,t.TempDir(),[]Config{cfg})
+ raw,_:=json.Marshal(i.peers[0])
+ if e=m.SetEnabled("GPU-a",true);e!=nil{t.Fatal(e)}
+ tok,e:=m.BeginClaim("GPU-a",string(raw));if e!=nil{t.Fatal(e)}
+ job:="user/job.mx3"
+ if e=m.ResolveClaim(tok,gpucontrol.Granted,job);e!=nil{t.Fatal(e)}
+ if e=m.Start(tok);e!=nil{t.Fatal(e)}
+ if e=m.Finish(tok);e!=nil{t.Fatal(e)}
+ if e=m.MarkUncertain(tok,"lost publication response");e!=nil{t.Fatal(e)}
+ mu.Lock()
+ rec=origingrant.Record{Request:origingrant.Request{OriginID:id,OperationID:tok.OperationID,Worker:cfg.Worker,GPU:tok.UUID},
+ Job:job,State:origingrant.Completed,ExitStatus:0,HeartbeatNS:1,
+ Manifest:origingrant.Manifest{SHA256:strings.Repeat("a",64),Files:1,Bytes:2},
+ Terminal:origingrant.TerminalEvidence{StartNS:1,DurationNS:1,ExitCode:0,LogSHA256:strings.Repeat("b",64),LogBytes:1}}
+ mu.Unlock()
+ before:=m.ObserveRecovery()
+ got:=i.ObservePublication(context.Background(),tok.UUID,tok.OperationID)
+ if got.Result!="publication_observed"||got.PublicationEvidence!="origin_verified_at_query"||got.ProcessEvidence!="not_checked"{t.Fatal(got)}
+ mu.Lock();rec.State=origingrant.Sealed;mu.Unlock()
+ got=i.ObservePublication(context.Background(),tok.UUID,tok.OperationID)
+ if got.Result!="invalid_record"||got.PublicationEvidence!="not_checked"{t.Fatal(got)}
+ if !reflect.DeepEqual(before,m.ObserveRecovery()){t.Fatal("observation changed manager")}
+}
