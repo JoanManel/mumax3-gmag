@@ -261,6 +261,10 @@ func TestHostedProtectedOrigin(t *testing.T){
 	call("POST","/gmag/v1/verify-pending-publication",testOther,req(4),409)
  call("POST","/gmag/v1/verify-pending-publication",testAdmin,req(4),403)
  call("POST","/gmag/v1/verify-pending-publication",testWorker,req(1),409)
+ call("POST","/gmag/v1/verify-pending-publication-large",testOther,req(4),409)
+ call("POST","/gmag/v1/verify-pending-publication-large",testAdmin,req(4),403)
+ pendingLarge:=call("POST","/gmag/v1/verify-pending-publication-large",testWorker,req(4),200)
+ if pendingLarge.Record==nil||*pendingLarge.Record!=*sealed.Record{t.Fatal(pendingLarge)}
  pendingCheck:=call("POST","/gmag/v1/verify-pending-publication",testWorker,req(4),200)
  if pendingCheck.Record==nil||*pendingCheck.Record!=*sealed.Record{t.Fatal(pendingCheck)}
  if _,e=os.Stat(filepath.Join(root,"user","nested","c.out"));!os.IsNotExist(e){t.Fatal("preview published files",e)}
@@ -272,6 +276,11 @@ func TestHostedProtectedOrigin(t *testing.T){
 	call("POST","/gmag/v1/verify-publication",testOther,req(4),409)
  call("POST","/gmag/v1/verify-publication",testAdmin,req(4),403)
  call("POST","/gmag/v1/verify-publication",testWorker,req(1),409)
+ call("POST","/gmag/v1/verify-publication-large","",req(4),401)
+ call("POST","/gmag/v1/verify-publication-large",testOther,req(4),409)
+ call("POST","/gmag/v1/verify-publication-large",testAdmin,req(4),403)
+ verifiedLarge:=call("POST","/gmag/v1/verify-publication-large",testWorker,req(4),200)
+ if verifiedLarge.Record==nil||*verifiedLarge.Record!=*published.Record{t.Fatal(verifiedLarge)}
  verified:=call("POST","/gmag/v1/verify-publication",testWorker,req(4),200)
  if verified.Record==nil||*verified.Record!=*published.Record{t.Fatal(verified)}
  finalOut:=filepath.Join(root,"user","nested","c.out")
