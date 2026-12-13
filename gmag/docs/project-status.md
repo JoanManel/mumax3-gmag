@@ -280,3 +280,6 @@ R1a exact head 3c7626fc687b41e936202c9eab6217239d5cca8e passed CI 49148016284 on
 
 ## R1b validation and R2a origin evidence — 2026-12-13
 R1b exact head 1fe107b3c71201f2fa3b6ac777dc230bf33d8822 passed CI 49150777621 on Linux (151196916178) and Windows (151196916441), including native executable tests. R2a adds an explicit authenticated local single-operation origin observation using the existing protected query endpoint, frozen configured peer identity and bounded timeout. No grant, publication, permission or recovery mutation. See [R2a origin evidence](recovery-origin-evidence.md). Candidate CI required. R2b spool content and R2c process/final output verification remain pending.
+
+## R2b local spool evidence — 2026-12-13
+Adds explicit authenticated single-operation local artifact verification in the existing recovery inspector, using canonical report/receipt formats, exact persistent operation/peer/job identity, bounded SHA-256 log verification and terminal evidence comparison. See [R2b spool evidence](recovery-spool-evidence.md). Observations only; no origin queries, process proof, publication proof, mutation, schema or external wire changes. R2c and offline evidence collection remain pending. Native candidate CI required.

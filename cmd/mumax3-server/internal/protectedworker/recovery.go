@@ -108,19 +108,8 @@ func (i *RecoveryInspector) Inspect() RecoveryReport {
 		Devices:[]RecoveryDevice{},
 	}
 	if before.Managed { out.Mode = "managed" }
-	var root *os.Root
-	// Do not inspect an arbitrary supplied path or follow a replaced root
-	// symlink. The configured private directory is an operator trust boundary.
-	if filepath.IsAbs(i.spool) {
-		if info,err := os.Lstat(i.spool); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
-			if candidate,err := os.OpenRoot(i.spool); err == nil {
-				if opened,err := candidate.Stat("."); err == nil && os.SameFile(info,opened) {
-					root = candidate
-					defer root.Close()
-				} else { _ = candidate.Close() }
-			}
-		}
-	}
+	root := i.openSpool()
+	if root != nil { defer root.Close() }
 	for n,s := range before.Devices {
 		if n >= maxRecoveryDevices { break }
 		d := RecoveryDevice{UUID:s.Identity.UUID, Slot:s.Identity.Slot, Activity:s.Activity,
@@ -143,4 +132,20 @@ func (i *RecoveryInspector) Inspect() RecoveryReport {
 	}
 	out.StateChanged = !reflect.DeepEqual(before,i.manager.ObserveRecovery())
 	return out
+}
+
+func (i *RecoveryInspector) openSpool() *os.Root {
+	var root *os.Root
+	// Do not inspect an arbitrary supplied path or follow a replaced root
+	// symlink. The configured private directory is an operator trust boundary.
+	if filepath.IsAbs(i.spool) {
+		if info,err := os.Lstat(i.spool); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+			if candidate,err := os.OpenRoot(i.spool); err == nil {
+				if opened,err := candidate.Stat("."); err == nil && os.SameFile(info,opened) {
+					root = candidate
+				} else { _ = candidate.Close() }
+			}
+		}
+	}
+	return root
 }
