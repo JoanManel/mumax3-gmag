@@ -1,7 +1,7 @@
 name: External GPU permission validation
 'on':
   push:
-    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1, gmag/external-server-config, gmag/recovery-diagnostics, gmag/scientific-inputs, gmag/web-interface]
+    branches: [gmag/external-gpu-permission, gmag/local-control-v1-1, gmag/external-server-config, gmag/recovery-diagnostics, gmag/scientific-inputs, gmag/web-interface, gmag/physical-pilot]
 permissions:
   contents: read
 jobs:
@@ -97,5 +97,33 @@ jobs:
         with:
           name: managed-test-linux-${{ github.sha }}
           path: ${{ runner.temp }}/managed-test-bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Native pilot helper smoke
+        if: github.ref == 'refs/heads/gmag/physical-pilot'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Linux ]; then
+            cg="/sys/fs/cgroup/gmag-pilot-helper-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            sudo mkdir "$cg"
+            trap 'sudo rmdir "$cg"' EXIT
+            export GMAG_PILOT_TEST_CGROUP="$cg"
+          fi
+          python gmag/tools/pilot/test_pilot.py "$RUNNER_TEMP/server.exe" "$RUNNER_TEMP/mock.exe"
+      - name: Package native physical pilot candidate
+        if: github.ref == 'refs/heads/gmag/physical-pilot'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python gmag/tools/pilot/package.py "$RUNNER_TEMP/server.exe" "$RUNNER_TEMP/physical-pilot"
+          python "$RUNNER_TEMP/physical-pilot/pilot.py" verify --root "$RUNNER_TEMP/physical-pilot"
+      - name: Upload native physical pilot candidate
+        if: github.ref == 'refs/heads/gmag/physical-pilot'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: physical-pilot-${{ runner.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/physical-pilot/
           if-no-files-found: error
           retention-days: 7

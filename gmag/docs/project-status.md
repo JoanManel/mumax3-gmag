@@ -347,3 +347,10 @@ U2a checkpoint f150e7ab1419a7933f8c1a77684d2b3332c7709a passed CI 49167003248. A
 
 ## U3 usability candidate
 U2b checkpoint 967243855fbfcf3214da0bd94328d928ad21516b passed CI 49167590928. Adds explicit loaded-history filters, result response sequencing, browser request timeouts and reproducible real Chromium synthetic fixture. Browser execution and native candidate acceptance required. No GPUadmin API change. Next phase 5 after UI acceptance.
+
+## Physical pilot preparation
+U3 checkpoint 020e5105385e1e550711c4dbf1e74867451c6ab9 passed native and real Chromium synthetic UI CI 49168249822. Operator requests physical window on 2026-12-14, ANA first, then three hosts. Prepare separate private pilot roots, foreground origin/worker, safe rollback, explicit TLS origins, UUID enrollment, no production queue migration or automatic service changes. Pilot helper and native CI artifact packaging; verify candidate CI before use. No real GPU results or authorization to change laboratory equipment yet. See physical-pilot.md. Managed testing conditional on GPUadmin readiness; managed continuity recovery remains blocked.
+
+Pilot follow-up: explicit -worker-preflight checks real native containment creation/attachment/empty cleanup using a closed launcher gate, without GPU probe, simulator, DB or admission. Native tests and helper smoke included. No ordinary startup change. Candidate must pass both native CI jobs before binary use.
+
+Pilot checkpoint 221442e3de092afa8fa264a9829bbb66812d7c8d, CI 49170414075: Windows all steps and native pilot artifact 16699711662 succeeded. Linux native server, browser, containment and race tests succeeded; helper smoke failed at configuration with ValueError using /sys/fs/cgroup (root lacks the non-root cgroup.events interface). Correct fixture to an explicit disposable child cgroup, not relaxing pilot checks. No executable source changes in this follow-up. Linux full packaging acceptance pending.

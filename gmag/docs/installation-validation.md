@@ -1,6 +1,6 @@
 # Isolated physical acceptance plan
 
-Status: proposed test protocol, not an execution log. Obtain operator authorization for an idle GPU and a separate test root before any hardware probe or service change. Use trusted simulation inputs and a trusted simulator; process containment is a lifecycle boundary, not a sandbox for hostile scripts. Do not modify existing queues, power settings, inference services, firewall rules or production units.
+Status: proposed test protocol, not an execution log. For the 2026-12-14 reversible pilot, follow [physical-pilot.md](physical-pilot.md). Obtain operator authorization for an idle GPU and a separate test root before any hardware probe or service change. Use trusted simulation inputs and a trusted simulator; process containment is a lifecycle boundary, not a sandbox for hostile scripts. Do not modify existing queues, power settings, inference services, firewall rules or production units.
 
 ## Preparation
 
@@ -17,12 +17,13 @@ First start the isolated origin executable with -listen-only -l <IP:PORT> -prote
 ## Worker
 
 Private JSON uses these actual fields:
+- Mode: explicit standalone or managed for fresh initialization. See local-control-conformance.md.
 - Database, NvidiaSMI, Executable, WorkDir, SpoolDir: absolute paths; Cache optional absolute path.
 - CgroupRoot: verified delegated Linux cgroup v2 parent (Windows uses native Job Objects).
 - Listen: explicit literal loopback IP and nonzero port; AdminToken: independently generated 32-byte lowercase hex secret.
 - UUIDs: exact selected GPU UUID list in configured slot order.
 - Origins: array of objects Address, OriginID, Worker, Credential, CAFile (absolute explicit trusted CA path for TLS).
-- ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval: positive Go duration strings; poll at least 1s. Choose operational values based on the test and retain them in evidence.
+- ProbeTimeout, RequestTimeout, optional BulkTimeout, HeartbeatInterval, PollInterval: positive Go duration strings; poll at least 1s. Choose operational values based on the test and retain them in evidence.
 
 With the authorized GPU idle, run <private-test-binary> -worker-config <absolute-json> -worker-init exactly once. This probes CUDA, creates a new disabled DB and exits. Ordinary start: <private-test-binary> -worker-config <absolute-json>. It checks inventory without invoking a simulator probe. Verify all admissions disabled and no new simulator. Never initialize over an existing DB; inventory mismatch or recovery-required is a stop condition.
 
