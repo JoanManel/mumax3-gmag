@@ -22,7 +22,7 @@ const maxEvidenceLog = 64 * 1024 * 1024
 // not an authenticated current origin response or a proof of publication.
 type SpoolObservation struct {
  Protocol, UUID, OperationID, Result string
- Report, Log, Receipt, CrossCheck string
+ Report, Log, Receipt, CrossCheck, ContainmentStart, ContainmentEmpty string
  StateChanged bool
  ProcessEvidence, OriginEvidence, PublicationEvidence string
 }
@@ -100,6 +100,7 @@ func checkEvidenceLog(ctx context.Context,root *os.Root,name string,expected ori
 func (i *RecoveryInspector) ObserveSpool(ctx context.Context,uuid,operation string)(out SpoolObservation){
  out=SpoolObservation{Protocol:"gmag-mumax-recovery-spool/1",UUID:uuid,OperationID:operation,
  Result:"not_eligible",Report:"not_checked",Log:"not_checked",Receipt:"not_checked",CrossCheck:"not_checked",
+ ContainmentStart:"not_checked",ContainmentEmpty:"not_checked",
  ProcessEvidence:"not_checked",OriginEvidence:"not_checked",PublicationEvidence:"not_checked"}
  if len(uuid)==0||len(uuid)>256||!validHex(operation,16){return}
  select{case i.querySlot<-struct{}{}:defer func(){<-i.querySlot}();default:out.Result="busy";return}
@@ -110,7 +111,7 @@ func (i *RecoveryInspector) ObserveSpool(ctx context.Context,uuid,operation stri
   !device.Uncertain||before.Closed||before.ConfigurationMismatch{return}
  defer func(){
   out.StateChanged=!reflect.DeepEqual(before,i.manager.ObserveRecovery())
-  if out.StateChanged{out.Result="state_changed";out.CrossCheck="not_checked"}
+  if out.StateChanged{out.Result="state_changed";out.CrossCheck="not_checked";out.ProcessEvidence="not_checked"}
  }()
  match,_:=i.peerMatch(device.Peer)
  if match!="configured"{out.Result="peer_not_verified";return}
@@ -145,6 +146,7 @@ func (i *RecoveryInspector) ObserveSpool(ctx context.Context,uuid,operation stri
  if r.Child.StartedAt.IsZero()||!ev.Valid(exit){out.Result="incomplete_or_inconsistent";return}
  out.Report="terminal_fields_consistent"
  out.Log=checkEvidenceLog(ctx,root,operation+".log",ev)
+ out.ContainmentStart,out.ContainmentEmpty,out.ProcessEvidence=observeContainment(root,before,device,peer,ev,out.Log=="matches_report")
  if out.Receipt=="historical_record_consistent"{
   out.CrossCheck="mismatch"
   if receipt.Terminal==ev&&receipt.ExitStatus==exit{out.CrossCheck="matches_report"}

@@ -5,6 +5,7 @@ package gpucontrol
 // Raw device records must not be serialized as a public recovery response.
 type RecoverySnapshot struct {
 	Revision, ControlRevision int64
+	StoreID, RunningCheckpointID string
 	Managed, RecoveryRequired, FaultObserved, Closed, Quiescing, ConfigurationMismatch bool
 	Devices []Status
 }
@@ -16,6 +17,7 @@ func (m *DurableManager) ObserveRecovery() RecoverySnapshot {
 	defer m.mu.Unlock()
 	return RecoverySnapshot{
 		Revision: m.revision, ControlRevision: m.controlRevision,
+		StoreID:m.store.storeID, RunningCheckpointID:m.store.running.CheckpointID,
 		Managed: m.manualReadOnly, RecoveryRequired: m.recovery,
 		FaultObserved: m.fault != nil, Closed: m.closed, Quiescing: m.quiescing,
 		ConfigurationMismatch: m.configMismatch, Devices: m.core.Snapshot(),

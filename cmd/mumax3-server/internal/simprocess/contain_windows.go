@@ -50,3 +50,10 @@ func CheckContainment(root string)error{
  if root!=""{return errors.New("Windows job object does not take cgroup root")}
  return nil
 }
+
+// The held unnamed Job Object is authoritative only during this invocation.
+// Never serialize its numeric handle or claim it can be reopened after death.
+func(a *windowsAuthority)identity()(ContainmentIdentity,error){
+ if a.job==0{return ContainmentIdentity{},errors.New("missing Job Object")}
+ return ContainmentIdentity{Kind:"windows-job-object-lifetime"},nil
+}

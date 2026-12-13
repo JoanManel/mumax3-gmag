@@ -288,3 +288,6 @@ R2a exact candidate 3b6a8ab5412f7f40d7a0e963ecdb95a673f51c3f validated: [CI 4915
 
 ## R2c1 completed publication observation — 2026-12-13
 R2b head b414f18c5fa417aba3f612c1180897f85bfd94b8 passed native CI 49151657974 on Linux (151199686656) and Windows (151199686952). R2c1 adds a separate authenticated read-only observation of final output, including manifest, log and metadata, using the existing origin identity and a bounded diagnostic read. See [R2c evidence](recovery-publication-evidence.md). Candidate CI required. R2c2 process ownership is not solved by absence of a cgroup or unnamed Windows Job Object after restart. No release, external allocation protocol, schema or production change.
+
+## R2c2a historical containment evidence — 2026-12-13
+R2c1 exact candidate ad94be57514054bc87b20002a5ac595bc0b3e900 passed CI 49152693745 on Linux (151202980696) and Windows (151202980427). R2c2a adds operation-bound exclusive pre-gate and terminal empty-tree records for protected contained workers and read-only local consistency checks. Native validation pending. Historical observation only; interrupted attempts without terminal evidence and managed offline evidence remain unresolved. No recovery mutation, schema, external protocol or production changes.
