@@ -138,14 +138,22 @@ func TestHostedProtectedOrigin(t *testing.T){
 	cfg:=attemptfs.Config{Origin:addr,OriginID:id,OperationID:req(4).OperationID,GPU:fixtureGPU,Credential:testWorker,Job:r.Record.Job,Timeout:5*time.Second}
 	ctx,cancel:=context.WithTimeout(context.Background(),15*time.Second)
 	defer cancel()
-	proxy,e:=attemptfs.Start(ctx,cfg)
+	aux:=filepath.Join(root,"user","nested","initial.ovf")
+ if e=os.WriteFile(aux,[]byte("synthetic auxiliary"),0600);e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(filepath.Join(root,"user","nested","c.mx3.inputs.json"),[]byte(`{"Files":["initial.ovf"]}`),0600);e!=nil{t.Fatal(e)}
+ proxy,e:=attemptfs.Start(ctx,cfg)
 	if e!=nil{t.Fatal(e)}
 	defer proxy.Shutdown(context.Background())
 	if duplicate,e:=attemptfs.Start(ctx,cfg);e==nil{_ = duplicate.Shutdown(ctx);t.Fatal("duplicate prepare accepted")}
 	input:=proxy.InputURL()
 	data,e:=httpfs.Read(input)
 	if e!=nil||!strings.Contains(string(data),"synthetic fixture"){t.Fatal(string(data),e)}
-	output:=strings.TrimSuffix(input,".mx3")+".out"
+	if e=os.WriteFile(aux,[]byte("edited after preparation"),0600);e!=nil{t.Fatal(e)}
+ httpfs.SetWD(strings.TrimSuffix(input,"c.mx3"))
+ data,e=httpfs.Read("initial.ovf")
+ httpfs.SetWD("")
+ if e!=nil||string(data)!="synthetic auxiliary"{t.Fatal("relative frozen input",string(data),e)}
+ output:=strings.TrimSuffix(input,".mx3")+".out"
 	if e=httpfs.Mkdir(output);e!=nil{t.Fatal(e)}
 	cmd:=exec.Command(mock,"-gpu=0","-http=","-cache=","-f=0",input)
 	cmd.Dir=t.TempDir()
