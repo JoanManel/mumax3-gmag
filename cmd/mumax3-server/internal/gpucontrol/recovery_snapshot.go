@@ -15,6 +15,10 @@ type RecoverySnapshot struct {
 func (m *DurableManager) ObserveRecovery() RecoverySnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.observeRecoveryLocked()
+}
+
+func(m *DurableManager) observeRecoveryLocked() RecoverySnapshot {
 	return RecoverySnapshot{
 		Revision: m.revision, ControlRevision: m.controlRevision,
 		StoreID:m.store.storeID, RunningCheckpointID:m.store.running.CheckpointID,
