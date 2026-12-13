@@ -242,3 +242,7 @@ Run 49062022459 at 956396cddcfb6a9f22e4fda93ddba70087a5a6d3 completed/success, j
 ### Central coordination evidence archive — validated
 
 Servei-OCR functional commit `ef6fb97b02f6a052167e4c05b624061fbf04b91c`, run 49062990635, job 150918728651: success, 169 tests passed, one Tk test skipped (170 total, 5.432 s). Three new archive tests passed. Historical evidence remains non-authorizing. Existing intermittent SQLite ResourceWarnings remain unresolved. Next: explicit receipt reconciliation, full transport integration and physical evidence policy; no production deployment or activation authorized. G0.3 unchanged.
+
+
+### Central deny receipt reconciliation — validated
+Servei-OCR functional commit 962fe008cc24fd0a392e05d634f7c1aad2dc549c, run 49081987594, job 150978865234 completed/success: 175 tests passed, one Tk skip (176 total, 7.440s). Six new tests exercise lost response without POST replay, exact receipt and current deny status, 404 remains unresolved, original outcome preserved, atomic SQLite resolution, witness integrity and subsequent barrier/archive. No MuMax code changes, GPU release, grant, recovery of lost central lineage or production activation. Next full central-agent-real MuMax server integration with synthetic inventory and canonical Python client. No new contract decision.
