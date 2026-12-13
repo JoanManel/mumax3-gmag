@@ -283,3 +283,5 @@ R1b exact head 1fe107b3c71201f2fa3b6ac777dc230bf33d8822 passed CI 49150777621 on
 
 ## R2b local spool evidence — 2026-12-13
 Adds explicit authenticated single-operation local artifact verification in the existing recovery inspector, using canonical report/receipt formats, exact persistent operation/peer/job identity, bounded SHA-256 log verification and terminal evidence comparison. See [R2b spool evidence](recovery-spool-evidence.md). Observations only; no origin queries, process proof, publication proof, mutation, schema or external wire changes. R2c and offline evidence collection remain pending. Native candidate CI required.
+
+R2a exact candidate 3b6a8ab5412f7f40d7a0e963ecdb95a673f51c3f validated: [CI 49151267187](https://github.com/JoanManel/mumax3-gmag/actions/runs/49151267187) success, Linux job 151198460032 and Windows job 151198459600. R2b implementation checkpoint 804a0ca6080ef4f5c5b967298af3d1a900eca3d4 with further local API authorization and log bound/cancellation tests. Validation of the amended R2b candidate remains pending; no recovery transition or physical verification is authorized.

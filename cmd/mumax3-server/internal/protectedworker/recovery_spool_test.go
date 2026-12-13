@@ -82,6 +82,13 @@ func TestRecoveryEvidenceBounds(t *testing.T){
  if _,status:=readCanonicalEvidence[report](root,"big");status!="oversized"{t.Fatal(status)}
  if e=os.WriteFile(filepath.Join(dir,"duplicate"),[]byte("{\"Version\":1,\"Version\":1}\n"),0600);e!=nil{t.Fatal(e)}
  if _,status:=readCanonicalEvidence[report](root,"duplicate");status!="invalid_json"{t.Fatal(status)}
+ f,e:=os.Create(filepath.Join(dir,"large.log"));if e!=nil{t.Fatal(e)}
+ if e=f.Truncate(maxEvidenceLog+1);e!=nil{f.Close();t.Fatal(e)}
+ if e=f.Close();e!=nil{t.Fatal(e)}
+ if status:=checkEvidenceLog(context.Background(),root,"large.log",origingrant.TerminalEvidence{});status!="oversized"{t.Fatal(status)}
+ if e=os.WriteFile(filepath.Join(dir,"small.log"),[]byte("x"),0600);e!=nil{t.Fatal(e)}
+ ctx,cancel:=context.WithCancel(context.Background());cancel()
+ if status:=checkEvidenceLog(ctx,root,"small.log",origingrant.TerminalEvidence{LogBytes:1});status!="cancelled"{t.Fatal(status)}
  if e=os.Symlink(filepath.Join(dir,"big"),filepath.Join(dir,"link"));e==nil{
   if _,status:=readCanonicalEvidence[report](root,"link");status!="invalid_type"{t.Fatal(status)}
  }
