@@ -31,6 +31,7 @@ jobs:
           go mod download
           go mod verify
           git diff --exit-code -- go.mod go.sum
+          node gmag/tests/web-interface/control.test.cjs
           python gmag/tests/scientific-compatibility/test_fixture.py
           python gmag/tests/sqlite-schema/test_schema.py
           python gmag/tests/sqlite-schema/test_schema_v2.py

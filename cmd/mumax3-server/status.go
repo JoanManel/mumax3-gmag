@@ -77,7 +77,6 @@ const templText = `
 		.RUNNING{font-weight: bold; color:blue}
 		.QUEUED{color:black}
 		.FINISHED{color: grey}
-		.active, .collapsible:hover {cursor:pointer; font-weight:normal; background-color:#eee; width:50%;}
 	</style>
 </head>
 
@@ -173,14 +172,15 @@ Uptime: {{.Uptime}} <br/>
 </section>
 <script>
 const users=document.querySelectorAll(".user-jobs details");
-const opened=new Set(JSON.parse(sessionStorage.getItem("gmag-open-users")||"[]"));
+let opened=new Set();
+try{const saved=JSON.parse(sessionStorage.getItem("gmag-open-users")||"[]");if(Array.isArray(saved))opened=new Set(saved);}catch(e){}
 let hash="";
 try{hash=decodeURIComponent(location.hash.slice(1));}catch(e){}
 for(const user of users){
  user.open=opened.has(user.id)||user.id===hash;
  user.addEventListener("toggle",()=>{
   if(user.open)opened.add(user.id);else opened.delete(user.id);
-  sessionStorage.setItem("gmag-open-users",JSON.stringify([...opened]));
+  try{sessionStorage.setItem("gmag-open-users",JSON.stringify([...opened]));}catch(e){}
  });
 }
 </script>

@@ -36,7 +36,7 @@ func TestControlAuthorizationAndRevision(t *testing.T){
  call("GET","/control/v1/status",secret,"","http://evil.example",nil,403)
  call("GET","/control/v1/permission",secret,"","",nil,405)
  initial:=call("GET","/control/v1/status",secret,"","",nil,200)
- if len(initial.GPUs)!=1||!initial.GPUs[0].Drained||initial.GPUs[0].Eligible{t.Fatal(initial)}
+ if initial.Mode!="standalone"||initial.ManualReadOnly||len(initial.GPUs)!=1||!initial.GPUs[0].Drained||!initial.GPUs[0].LocalDrained||initial.GPUs[0].Eligible||initial.GPUs[0].ExternalAllowed!=nil{t.Fatal(initial)}
  enabled:=true
  cmd:=Command{Session:initial.Session,Revision:initial.Revision,UUID:"gpu",Enabled:&enabled}
  stale:=cmd;stale.Session="old"
