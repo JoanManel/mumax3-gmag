@@ -54,7 +54,7 @@ func TestRecoverySpoolConsistencyAndNoMutation(t *testing.T){
  originals:=map[string][]byte{}
  for _,p:=range []string{path,prefix+".log",prefix+".report.json",prefix+".receipt.json"}{b,e:=os.ReadFile(p);if e!=nil{t.Fatal(e)};originals[p]=b}
  got=observe()
- if got.Result!="local_artifacts_consistent"||got.CrossCheck!="matches_report"||got.OriginEvidence!="not_checked"||got.ProcessEvidence!="not_checked"||got.StateChanged{t.Fatal(got)}
+ if got.Result!="local_artifacts_consistent"||got.CrossCheck!="matches_report"||got.OriginEvidence!="not_checked"||got.ProcessEvidence!="unknown"||got.ContainmentStart!="missing"||got.ContainmentEmpty!="missing"||got.StateChanged{t.Fatal(got)}
  if !reflect.DeepEqual(before,m.ObserveRecovery()){t.Fatal("state mutated")}
  for p,b:=range originals{after,e:=os.ReadFile(p);if e!=nil||string(b)!=string(after){t.Fatal("file changed",e)}}
  encoded,_:=json.Marshal(got)
