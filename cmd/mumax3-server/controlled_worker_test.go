@@ -23,7 +23,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  barrier:=t.TempDir()
  addr:="127.0.0.1:"+freePort(t)
  settings:=workerSettings{
-  Mode:"standalone",
+  Mode:"standalone",SimulationGUI:true,
   Database:filepath.Join(private,"worker.sqlite3"),NvidiaSMI:mock,Executable:mock,WorkDir:t.TempDir(),SpoolDir:t.TempDir(),CgroupRoot:os.Getenv("GMAG_CGROUP_TEST_ROOT"),
   Listen:addr,AdminToken:strings.Repeat("e",64),UUIDs:[]string{fixtureGPU},
   Origins:[]configuredOrigin{{Address:origin,OriginID:id,Worker:"worker-a",Credential:testWorker}},
@@ -78,19 +78,26 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  })
  code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
  if e!=nil||code!=200||v.GPUs[0].Activity!=gpucontrol.Running{t.Fatal(code,v,e)}
+ firstGUI:=v.GPUs[0].SimulationGUI
+ if firstGUI==""{t.Fatal("missing live simulation GUI")}
+ response,e:=hostedHTTP.Get(firstGUI);if e!=nil{t.Fatal(e)}
+ guiBody,e:=io.ReadAll(response.Body);_ = response.Body.Close()
+ if e!=nil||response.StatusCode!=200||string(guiBody)!="SYNTHETIC TEST GUI GET"{t.Fatal(response.StatusCode,string(guiBody),e)}
  firstOp:=v.GPUs[0].Token.OperationID
  if firstOp==""{t.Fatal("missing operation")}
  if _,e=os.Stat(filepath.Join(settings.SpoolDir,firstOp+".containment-start.json"));e!=nil{t.Fatal(e)}
  if _,e=os.Stat(filepath.Join(settings.SpoolDir,firstOp+".containment-empty.json"));!os.IsNotExist(e){t.Fatal("premature empty record",e)}
  disable:=false
  code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&disable})
- if e!=nil||code!=200||v.GPUs[0].Drained||v.GPUs[0].Enabled{t.Fatal(code,v,e)}
+ if e!=nil||code!=200||v.GPUs[0].Drained||v.GPUs[0].Enabled||v.GPUs[0].SimulationGUI!=firstGUI{t.Fatal(code,v,e)}
  if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
  eventually(t,"automatic worker publication and drain",15*time.Second,func()bool{
   code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
   return e==nil&&code==200&&r.GPUs[0].Drained
  })
  verifyHostedContainmentRecords(t,settings.SpoolDir,firstOp,false)
+ if _,e=os.Stat(filepath.Join(root,"user","nested","j.out","gui"));!os.IsNotExist(e){t.Fatal("ephemeral GUI metadata published",e)}
+ if response,e=hostedHTTP.Get(firstGUI);e==nil{response.Body.Close();t.Fatal("finished GUI still listening")}
  data,e:=os.ReadFile(filepath.Join(root,"user","nested","j.out","mock-result.txt"))
  if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
  // Wait across a polling interval; no second job may start after drain.

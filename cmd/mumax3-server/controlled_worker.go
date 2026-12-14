@@ -39,6 +39,7 @@ type workerSettings struct {
  Database, NvidiaSMI, Executable, WorkDir, SpoolDir, Cache, CgroupRoot string
  Listen, AdminToken string
  TrustedLocalBrowser bool
+ SimulationGUI bool
  UUIDs []string
  Origins []configuredOrigin
  Coordination *gpucontrol.CoordinationOptions
@@ -104,6 +105,9 @@ func runControlledWorker()error{
   env,e=gpucontrol.NormalizeWorkerEnvironment(settings.Environment);if e!=nil{return e}
  }else if settings.Environment!=nil{return errors.New("explicit environment requires managed coordination configuration")}
  origins:=[]protectedworker.Config{}
+ var guiViews *protectedworker.SimulationViews
+ gui:=""
+ if settings.SimulationGUI{guiViews=protectedworker.NewSimulationViews();gui=simprocess.LoopbackGUI}
  seen:=map[string]bool{}
  for _,o:=range settings.Origins{
   if seen[o.OriginID]||o.Credential==settings.AdminToken{return errors.New("duplicate origin or shared admin credential")}
@@ -112,7 +116,7 @@ func runControlledWorker()error{
   if o.CAFile!=""{ca,e=peertransport.ReadCA(o.CAFile);if e!=nil{return e}}
   c:=protectedworker.Config{CAPEM:ca,Origin:o.Address,OriginID:o.OriginID,Worker:o.Worker,Credential:o.Credential,
    Executable:settings.Executable,WorkDir:settings.WorkDir,SpoolDir:settings.SpoolDir,Cache:settings.Cache,
-   ParentEnv:env,Contain:true,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,BulkTimeout:bulk,HeartbeatInterval:heartbeat}
+   ParentEnv:env,Contain:true,GUI:gui,GUIViews:guiViews,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,BulkTimeout:bulk,HeartbeatInterval:heartbeat}
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
   origins=append(origins,c)
  }

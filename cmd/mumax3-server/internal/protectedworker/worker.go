@@ -34,6 +34,7 @@ type Config struct {
 	Executable, WorkDir, SpoolDir, GUI, Cache string
 	ParentEnv []string
 	Contain bool
+ GUIViews *SimulationViews
 	CgroupRoot string
 	RequestTimeout, HeartbeatInterval time.Duration
  BulkTimeout time.Duration // zero inherits RequestTimeout
@@ -73,6 +74,7 @@ func(c Config) bulkTimeout()time.Duration{
 }
 
 func CheckConfig(cfg Config)error{
+ if cfg.Contain&&((cfg.GUI!=""&&cfg.GUI!=simprocess.LoopbackGUI)||(cfg.GUI==simprocess.LoopbackGUI)!=(cfg.GUIViews!=nil)){return errors.New("invalid contained simulation GUI policy")}
 	if _,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM);e!=nil{return e}else{tr.CloseIdleConnections()}
 	if !validHex(cfg.OriginID,16)||!validHex(cfg.Credential,32)||cfg.Worker==""||
 		strings.TrimSpace(cfg.Worker)!=cfg.Worker||strings.IndexFunc(cfg.Worker,unicode.IsControl)>=0||
@@ -161,7 +163,7 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	if m==nil{return result,errors.New("manager required")}
 	env,err:=validate(cfg,b)
 	if err!=nil{return result,err}
-	if cfg.Contain{if cfg.GUI!=""{return result,errors.New("contained worker disables simulator GUI")};if err=simprocess.CheckContainment(cfg.CgroupRoot);err!=nil{return result,err}}else if cfg.CgroupRoot!=""{return result,errors.New("cgroup parent requires contained mode")}
+	if cfg.Contain{if err=simprocess.CheckContainment(cfg.CgroupRoot);err!=nil{return result,err}}else if cfg.CgroupRoot!=""{return result,errors.New("cgroup parent requires contained mode")}
 	var matches bool
 	for _,s:=range m.Snapshot(){if s.Identity.UUID==b.UUID&&s.Identity.Slot==b.Slot{matches=true;break}}
 	if !matches{return result,gpucontrol.ErrIdentity}
@@ -200,9 +202,15 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	if err!=nil{return result,err}
 	result.LogPath=f.Name()
 	defer func(){if f!=nil{err=errors.Join(err,f.Sync(),f.Close())}}()
+ var reportGUI func(string)error
+ closeGUI:=func(){}
+ if cfg.GUIViews!=nil{
+  reportGUI,closeGUI=cfg.GUIViews.open(token,grant.Job)
+  defer closeGUI()
+ }
 	proxy,err:=attemptfs.Start(context.Background(),attemptfs.Config{
 		Origin:cfg.Origin,OriginID:cfg.OriginID,OperationID:token.OperationID,GPU:b.UUID,
-		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.bulkTimeout(),CAPEM:cfg.CAPEM,
+		Credential:cfg.Credential,Job:grant.Job,Timeout:cfg.bulkTimeout(),CAPEM:cfg.CAPEM,ReportGUI:reportGUI,
 	})
 	if err!=nil{return result,err}
 	proxyClosed:=false
@@ -247,6 +255,7 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	}else{
 		result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
 	}
+ closeGUI()
 	close(stop)
 	hbErr:=<-joined
 	closeErr:=closeProxy()

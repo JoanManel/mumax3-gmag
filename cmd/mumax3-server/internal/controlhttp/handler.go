@@ -31,6 +31,7 @@ type Device struct {
  Eligible,Drained bool
  ExternalAllowed *bool `json:",omitempty"`
  LocalDrained bool
+ SimulationGUI string `json:",omitempty"`
 }
 type View struct {
  Session string
@@ -51,6 +52,7 @@ type Handler struct {
  stopping bool
  recovery *protectedworker.RecoveryInspector
  browser *browseraccess.Access
+ simulations *protectedworker.SimulationViews
 }
 func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
  host,port,e:=net.SplitHostPort(address)
@@ -67,6 +69,7 @@ func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
 func NewWithRecovery(m *gpucontrol.DurableManager,address,token,spool string,origins []protectedworker.Config)(*Handler,error){
  h,e:=New(m,address,token);if e!=nil{return nil,e}
  h.recovery=protectedworker.NewRecoveryInspector(m,spool,origins)
+ if len(origins)>0{h.simulations=origins[0].GUIViews}
  return h,nil
 }
 
@@ -87,6 +90,7 @@ func(h *Handler) view()View{
  for _,s:=range states{
   d:=Device{DurableStatus:s,Eligible:s.Eligible()&&!h.stopping,Drained:s.Drained(),LocalDrained:s.LocalDrainObserved()}
   if allowed,managed:=s.ExternalPermission();managed{d.ExternalAllowed=&allowed}
+  d.SimulationGUI=h.simulations.URL(s)
   v.GPUs=append(v.GPUs,d)
  }
  return v

@@ -18,6 +18,9 @@ import (
 // The helper receives its specification only after kernel containment.
 const LauncherArg = "--gmag-contained-launch"
 
+// LoopbackGUI requests an OS-selected native loopback listener.
+const LoopbackGUI = "127.0.0.1:0"
+
 type launchSpec struct {
  Executable, WorkDir, GUI, Cache, Input string
 }
@@ -46,7 +49,7 @@ func validOperation(id string)bool{
 }
 func (s launchSpec) valid()bool{
  u,e:=url.Parse(s.Input)
- return filepath.IsAbs(s.Executable)&&filepath.IsAbs(s.WorkDir)&&s.GUI==""&&
+ return filepath.IsAbs(s.Executable)&&filepath.IsAbs(s.WorkDir)&&(s.GUI==""||s.GUI==LoopbackGUI)&&
  e==nil&&u.Scheme=="http"&&u.Hostname()=="127.0.0.1"&&u.Port()!=""&&u.User==nil&&u.RawQuery==""&&u.Fragment==""&&strings.HasSuffix(u.Path,".mx3")
 }
 

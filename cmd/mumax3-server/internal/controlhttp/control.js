@@ -44,6 +44,14 @@ function render(){
    const running=document.createElement("tr");appendCell(running,"td",identity);
    appendCell(running,"td",g.Activity+(g.Uncertain?" · uncertain":""));
    appendCell(running,"td",[g.JobID,g.Token&&g.Token.OperationID].filter(Boolean).join(" · ")||"No job identity recorded");
+   const gui=appendCell(running,"td","—");
+   if(g.Activity==="running"&&!g.Uncertain&&g.Healthy&&typeof g.SimulationGUI==="string"){
+    const match=/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/gmag-open\/([0-9a-f]{32})$/.exec(g.SimulationGUI);
+    if(match&&g.Token&&match[1]===g.Token.OperationID){
+     gui.textContent="";const a=document.createElement("a");
+     a.textContent="Open simulation GUI";a.href=g.SimulationGUI;a.target="_blank";a.rel="noopener noreferrer";gui.append(a);
+    }
+   }
    el("running").append(running);
   }
  }

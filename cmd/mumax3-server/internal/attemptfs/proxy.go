@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +19,7 @@ type Config struct {
 	Origin, OriginID, OperationID, GPU, Credential, Job string
 	Timeout time.Duration
 	CAPEM []byte
+ ReportGUI func(string)error
 }
 
 type Proxy struct {
@@ -86,6 +88,20 @@ func(p *Proxy) call(ctx context.Context,action,name,size string,body io.Reader,l
 func(p *Proxy) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	action,name,size,e:=ParseHTTPFS(r,p.cfg.Job)
 	if e!=nil{p.failed.Store(true);http.Error(w,"file operation outside scope",403);return}
+ // Native MuMax writes the actual listener to <job>.out/gui. Consume
+ // it as ephemeral metadata only when explicitly configured.
+ if p.cfg.ReportGUI!=nil&&strings.EqualFold(name,strings.TrimSuffix(p.cfg.Job,".mx3")+".out/gui"){
+  if action!="put"||name!=strings.TrimSuffix(p.cfg.Job,".mx3")+".out/gui"||r.ContentLength<1||r.ContentLength>64{
+   http.Error(w,"invalid GUI report",400);return
+  }
+  data,e:=io.ReadAll(io.LimitReader(r.Body,65))
+  if e!=nil||int64(len(data))!=r.ContentLength||p.cfg.ReportGUI(string(data))!=nil{
+   http.Error(w,"GUI report rejected",400);return
+  }
+  w.Header().Set("Cache-Control","no-store")
+  w.Header().Set("Content-Length","0")
+  return
+ }
 	resp,e:=p.call(r.Context(),action,name,size,r.Body,r.ContentLength)
 	if e!=nil{p.failed.Store(true);http.Error(w,"origin file transport failed",502);return}
 	defer resp.Body.Close()
