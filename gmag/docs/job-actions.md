@@ -1,4 +1,4 @@
-# Ordinary protected job actions — T3a
+# Ordinary protected job actions — T3a/T3b
 
 The legacy server remains unchanged. Protected origin can opt in using
 `"DashboardJobActions": true` in its private server JSON (or the protected
@@ -52,13 +52,43 @@ large inputs may need offline staging. Heartbeats and file transport do
 not use this queue lock. As elsewhere the root and retained stage are
 trusted operator-owned storage; do not independently edit during actions.
 
+## Explicit operator Kill — first termination block
+
+Enable `SimulationKill: true` and `SimulationGUI: true` in the worker's
+private configuration. Disabled by default. Local worker displays a
+Kill link for the exact live operation. The origin may link to the remote
+confirmation page for mapped active grants when DashboardJobActions is
+on; the worker independently enforces its own opt-in and trusted TLS
+client policy. The confirmation page identifies job, GPU and operation.
+GET never terminates. POST requires a same-origin explicit confirmation.
+No process identifier or native authority is supplied by the browser.
+
+After exclusive durable abort intent, use the held cgroup.kill (Linux)
+or TerminateJobObject (Windows) on that one native containment. Never
+reopen authority from a name, use a stale PID, or fall back to host-wide
+signalling. No automatic retry. A successful response acknowledges the
+native request only; it is not completion. Preserve the existing wait
+for an empty contained tree and successful authority close. Persist a
+separate abort observation with requested/issued/tree-empty facts.
+No normal child exit code, completion receipt or publication is invented.
+The ordinary recovery path does not accept abort evidence as a normal
+terminal receipt. The GPU token is deliberately retained uncertain and
+cannot admit another job. The origin may still show an active retained
+grant; the stale GUI/Kill URL will fail. This is a conservative interim
+state, NOT finished operational Kill parity. A separate verified abort
+finalization/reconciliation block is required before routine use can
+resume scheduling. Keep the feature off outside isolated tests until then.
+A lost HTTP response requires inspecting worker status, not repeating Kill.
+A failed native termination may leave the job running until it exits.
+The partial output remains in private staging; no ordinary result removal.
+The enabled kill policy is part of the managed effective fingerprint; use
+new enrollment, never change an existing authority. No coordination wire
+changes; ordinary deny and shutdown never invoke termination.
+
 ## Not implemented yet
 
-Legacy Kill, same-path destructive requeue, rm and automatic watchdog
-requeue are not exposed by this protected dashboard. Interruption must
-bind the exact contained operation, distinguish requested abort from
-ordinary GPU deny, preserve terminal evidence and prove process-tree
-quiescence before publication/release. Result retirement must preserve
+Verified aborted-attempt publication and release, same-path destructive
+requeue, rm and automatic watchdog requeue remain unavailable. Result retirement must preserve
 the canonical publication while workers may still reconcile a lost
 receipt; moving/deleting it would invalidate their verification path.
 No automatic retry of uncertain operations. The existing engine GUI

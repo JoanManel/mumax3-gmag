@@ -37,6 +37,7 @@ type RecoveryDevice struct {
 	PeerMatch string
 	OriginID string
 	Log, Report, Receipt, ContainmentStart, ContainmentEmpty string
+ AbortIntent, AbortObservation string
 }
 
 // RecoveryInspector retains frozen configured origin credentials in memory for
@@ -103,12 +104,13 @@ func (i *RecoveryInspector) Inspect() RecoveryReport {
 		if n >= maxRecoveryDevices { break }
 		d := RecoveryDevice{UUID:s.Identity.UUID, Slot:s.Identity.Slot, Activity:s.Activity,
 			Uncertain:s.Uncertain, NativeEnabled:s.Enabled, JobRecorded:s.JobID!="",
-			PeerMatch:"not_applicable", Log:"not_applicable", Report:"not_applicable", Receipt:"not_applicable", ContainmentStart:"not_applicable", ContainmentEmpty:"not_applicable"}
+			PeerMatch:"not_applicable", Log:"not_applicable", Report:"not_applicable", Receipt:"not_applicable", ContainmentStart:"not_applicable", ContainmentEmpty:"not_applicable",AbortIntent:"not_applicable",AbortObservation:"not_applicable"}
 		if s.Token != (gpucontrol.Token{}) {
 			if s.Token.UUID != s.Identity.UUID || s.Token.Sequence == 0 || !validHex(s.Token.OperationID,16) {
 				d.PeerMatch = "invalid_token"
 				d.Log,d.Report,d.Receipt = "not_checked","not_checked","not_checked"
 				d.ContainmentStart,d.ContainmentEmpty="not_checked","not_checked"
+ d.AbortIntent,d.AbortObservation="not_checked","not_checked"
 			} else {
 				d.OperationID = s.Token.OperationID
 				d.Sequence = strconv.FormatUint(s.Token.Sequence,10)
@@ -118,6 +120,8 @@ func (i *RecoveryInspector) Inspect() RecoveryReport {
 				d.Receipt = artifact(root,d.OperationID+".receipt.json")
 				d.ContainmentStart=artifact(root,d.OperationID+".containment-start.json")
 				d.ContainmentEmpty=artifact(root,d.OperationID+".containment-empty.json")
+ d.AbortIntent=artifact(root,d.OperationID+".abort-intent.json")
+ d.AbortObservation=artifact(root,d.OperationID+".abort-observation.json")
 			}
 		}
 		out.Devices = append(out.Devices,d)

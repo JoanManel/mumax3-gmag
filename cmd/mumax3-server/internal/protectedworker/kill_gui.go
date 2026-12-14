@@ -20,7 +20,7 @@ func(s *simulationView) serveKill(w http.ResponseWriter,r *http.Request,origin s
  w.Header().Set("Content-Security-Policy","default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
  w.Header().Set("X-Frame-Options","DENY")
  w.Header().Set("X-Content-Type-Options","nosniff")
- w.Header().Set("Referrer-Policy","no-referrer")
+ w.Header().Set("Referrer-Policy","same-origin")
  if s.ctx.Err()!=nil||!s.abort.Ready(){http.NotFound(w,r);return}
  if r.URL.RawPath!=""||r.URL.RawQuery!=""||(r.Header.Get("Origin")!=""&&r.Header.Get("Origin")!=origin){
   http.Error(w,"invalid termination target",403);return

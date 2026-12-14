@@ -52,7 +52,13 @@ func(v *SimulationViews) open(t gpucontrol.Token,job string)(func(string)error,f
   delete(v.active,t)
   server,tr:=entry.server,entry.transport
   v.mu.Unlock()
-  if server!=nil{_ = server.Close()}
+  if server!=nil{
+   // Give a just-accepted local termination confirmation time to return.
+   // The registry and event context are already revoked.
+   ctx,cancel:=context.WithTimeout(context.Background(),time.Second)
+   if e:=server.Shutdown(ctx);e!=nil{_ = server.Close()}
+   cancel()
+  }
   if tr!=nil{tr.CloseIdleConnections()}
  }
  return report,closeView

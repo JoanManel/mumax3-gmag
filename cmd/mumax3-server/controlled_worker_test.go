@@ -33,7 +33,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  defer remoteTransport.CloseIdleConnections()
  remoteClient:=peertransport.Client(remoteTransport,5*time.Second)
  settings:=workerSettings{
-  Mode:"standalone",SimulationGUI:true,
+  Mode:"standalone",SimulationGUI:true,SimulationKill:true,
   SimulationGUIRemote:&protectedworker.RemoteGUIConfig{Listen:remoteAddr,Clients:"127.0.0.1/32",Certificate:remoteCert,Key:remoteKey},
   Database:filepath.Join(private,"worker.sqlite3"),NvidiaSMI:mock,Executable:mock,WorkDir:t.TempDir(),SpoolDir:t.TempDir(),CgroupRoot:os.Getenv("GMAG_CGROUP_TEST_ROOT"),
   Listen:addr,AdminToken:strings.Repeat("e",64),UUIDs:[]string{fixtureGPU},
@@ -150,6 +150,59 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
   return e==nil&&code==200&&r.GPUs[0].Drained
  })
 
+ // A separate third job is explicitly interrupted. Ordinary deny above
+ // never writes abort evidence or stops the child.
+ for _,name:=range []string{"started","release"}{
+  if e=os.Remove(filepath.Join(barrier,name));e!=nil{t.Fatal(e)}
+ }
+ writeJob(t,root,"z.mx3")
+ code,v,e=call("GET","/control/v1/status",settings.AdminToken,nil)
+ if e!=nil||code!=200{t.Fatal(code,e)}
+ code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&enable})
+ if e!=nil||code!=200{t.Fatal(code,e)}
+ eventually(t,"explicit abort job ready",10*time.Second,func()bool{
+  code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
+  v=r
+  if e!=nil||code!=200||len(v.GPUs)!=1||v.GPUs[0].SimulationKill==""{return false}
+  _,e=os.Stat(filepath.Join(barrier,"started"));return e==nil
+ })
+ killedOp:=v.GPUs[0].Token.OperationID
+ if killedOp==firstOp||killedOp==""{t.Fatal("wrong abort token")}
+ killOrigin:="https://"+remoteAddr
+ killLink:=killOrigin+"/gmag-kill/"+killedOp
+ remoteCheck(killOrigin+"/gmag-kill/"+firstOp,404)
+ response,e=remoteClient.Get(killLink);if e!=nil{t.Fatal(e)}
+ confirmBody,e:=io.ReadAll(response.Body);response.Body.Close()
+ if e!=nil||response.StatusCode!=200||!strings.Contains(string(confirmBody),"Confirm Kill")||!strings.Contains(string(confirmBody),killedOp){t.Fatal(response.StatusCode,string(confirmBody),e)}
+ postKill:=func(origin,value string,want int){
+  t.Helper()
+  req,e:=http.NewRequest("POST",killLink,strings.NewReader(value));if e!=nil{t.Fatal(e)}
+  req.Header.Set("Content-Type","application/x-www-form-urlencoded")
+  if origin!=""{req.Header.Set("Origin",origin)}
+  response,e:=remoteClient.Do(req);if e!=nil{t.Fatal(e)}
+  defer response.Body.Close()
+  if response.StatusCode!=want{t.Fatal(response.StatusCode,want)}
+ }
+ postKill("https://evil.example","confirm=kill",403)
+ postKill("","confirm=kill",403)
+ postKill(killOrigin,"confirm=no",400)
+ if _,e=os.Stat(filepath.Join(settings.SpoolDir,killedOp+".abort-intent.json"));!os.IsNotExist(e){t.Fatal("rejected action persisted",e)}
+ postKill(killOrigin,"confirm=kill",202)
+ eventually(t,"explicit termination retains uncertain token",15*time.Second,func()bool{
+  code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
+  v=r
+  return e==nil&&code==200&&len(r.GPUs)==1&&r.GPUs[0].Uncertain
+ })
+ g:=v.GPUs[0]
+ if g.Token.OperationID!=killedOp||g.Eligible||g.Drained||!g.Enabled||g.SimulationKill!=""{t.Fatal(g)}
+ remoteCheck(killLink,404)
+ for _,suffix:=range []string{".receipt.json",".containment-empty.json"}{
+  if _,e=os.Stat(filepath.Join(settings.SpoolDir,killedOp+suffix));!os.IsNotExist(e){t.Fatal("abort fabricated normal evidence",suffix,e)}
+ }
+ var observation struct{Observation struct{Requested,Issued,TreeEmpty bool}}
+ b,e:=os.ReadFile(filepath.Join(settings.SpoolDir,killedOp+".abort-observation.json"));if e!=nil{t.Fatal(e)}
+ if e=json.Unmarshal(b,&observation);e!=nil||!observation.Observation.Requested||!observation.Observation.Issued||!observation.Observation.TreeEmpty{t.Fatal(string(b),e)}
+ if _,e=os.Stat(filepath.Join(root,"user","nested","z.out"));!os.IsNotExist(e){t.Fatal("abort fabricated publication",e)}
  t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, per-GPU disable, verified publication, drain and re-enable verified")
 }
 
