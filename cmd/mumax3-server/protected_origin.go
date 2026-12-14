@@ -31,6 +31,7 @@ import (
 )
 
 var (
+	dashboardJobActions = flag.Bool("dashboard-job-actions",false,"Enable ordinary protected dashboard queue reload and frozen-input rerun")
 	simulationGUIWorkers = flag.String("simulation-gui-workers","","Explicit comma-separated worker=IP:port TLS GUI endpoint mapping")
 	trustedDashboardClients = flag.String("trusted-dashboard-clients","","Explicit comma-separated client CIDRs for ordinary read-only browser access")
 	protectedCert = flag.String("protected-origin-cert","","External TLS certificate chain PEM")
@@ -64,6 +65,8 @@ type protectedOrigin struct {
  resultObservation sync.Mutex
  dashboardAccess *browseraccess.Access
  guiWorkers map[string]string
+ dashboardJobActions bool
+ jobAction sync.Mutex
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -175,7 +178,7 @@ func(p *protectedOrigin) reload()error{
 			if err!=nil{return err}
 			if d.Type()&os.ModeSymlink!=0{return errors.New("symlink in protected job tree")}
 			if d.IsDir(){
-				if native!=name&&strings.HasSuffix(strings.ToLower(d.Name()),".out"){return filepath.SkipDir}
+				if native!=name&&(strings.HasPrefix(d.Name(),".")||strings.HasSuffix(strings.ToLower(d.Name()),".out")){return filepath.SkipDir}
 				return nil
 			}
 			if !strings.HasSuffix(d.Name(),".mx3")||strings.HasPrefix(d.Name(),"."){return nil}
@@ -222,7 +225,7 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
- case "/dashboard","/dashboard.js","/gmag/v1/dashboard-history","/gmag/v1/dashboard-results","/gmag/v1/dashboard-download":p.serveDashboard(w,r);return
+ case "/dashboard","/dashboard.js","/gmag/v1/dashboard-history","/gmag/v1/dashboard-results","/gmag/v1/dashboard-download","/gmag/v1/dashboard-reload","/gmag/v1/dashboard-rerun":p.serveDashboard(w,r);return
 	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/verify-publication-large","/gmag/v1/verify-pending-publication-large","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
@@ -328,6 +331,7 @@ func runProtected(root string)error{
  defer p.ledger.Close()
  p.bulkTimeout=*protectedBulkTimeout
  p.dashboardAccess=dashboardAccess
+ p.dashboardJobActions=*dashboardJobActions
  p.guiWorkers=guiWorkers
  for worker:=range guiWorkers{if p.creds.Workers[worker]==""{return errors.New("GUI worker mapping changed during startup")}}
  server:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:*protectedIOTimeout,WriteTimeout:*protectedIOTimeout,IdleTimeout:30*time.Second,TLSConfig:tlsConfig,TLSNextProto:map[string]func(*http.Server,*tls.Conn,http.Handler){}}

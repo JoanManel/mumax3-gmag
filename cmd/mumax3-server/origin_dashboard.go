@@ -34,6 +34,7 @@ type historyRow struct{
 type historyPage struct{
  Protocol,ObservedAt,Next string
  Total int
+ JobActions bool
  Counts map[string]int
  Jobs []historyRow
 }
@@ -122,13 +123,14 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
   return
  }
  if r.Method!="POST"{http.Error(w,"POST required",405);return}
- // The explicit trusted-browser capability covers only these ordinary
- // read-only dashboard routes, never any worker or recovery authority.
+ // Trusted browser access covers ordinary dashboard routes only. Job
+ // actions require their own explicit opt-in; no worker/recovery authority.
  if !p.dashboardAccess.Allows(r,scheme+"://"+thisAddr){
   _,admin,ok:=p.authenticate(r)
   if !ok{http.Error(w,"unauthorized",401);return}
   if !admin{http.Error(w,"administrator required",403);return}
  }
+ if r.URL.Path=="/gmag/v1/dashboard-reload"||r.URL.Path=="/gmag/v1/dashboard-rerun"{p.serveJobAction(w,r);return}
  if r.URL.Path=="/gmag/v1/dashboard-results"||r.URL.Path=="/gmag/v1/dashboard-download"{p.serveResults(w,r);return}
  var in historyRequest
  if e:=decodeOne(http.MaxBytesReader(w,r.Body,4096),&in);e!=nil||in.Limit<1||in.Limit>historyPageLimit||len(in.After)>1024{http.Error(w,"invalid history request",400);return}
@@ -139,6 +141,7 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
  rows,e:=collectHistory(ctx,p.files.InputRoot,p.ledger)
  if e!=nil{http.Error(w,"history unavailable or observation limit exceeded",503);return}
  page:=makeHistoryPage(rows,in)
+ page.JobActions=p.dashboardJobActions
  if e=p.addSimulationGUILinks(&page);e!=nil{http.Error(w,"GUI link observation unavailable",503);return}
  sendOrigin(w,page)
 }

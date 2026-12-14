@@ -64,7 +64,7 @@ func main() {
 	Fatal(rootErr)
 	defer rootAuthority.Close()
 	if *protectedDB == "" {
-		if *protectedInit || *protectedCredentials != "" || *protectedCert != "" || *protectedKey != "" || *protectedBulkTimeout != 0 || *trustedDashboardClients != "" || *simulationGUIWorkers != "" { log.Fatal("protected origin database required") }
+		if *protectedInit || *protectedCredentials != "" || *protectedCert != "" || *protectedKey != "" || *protectedBulkTimeout != 0 || *trustedDashboardClients != "" || *simulationGUIWorkers != "" || *dashboardJobActions { log.Fatal("protected origin database required") }
 		Fatal(rejectProtectedRoot(root))
 	}
 

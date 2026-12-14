@@ -1,6 +1,6 @@
 "use strict";
 const el=id=>document.getElementById(id);
-let token="",generation=0,busy=false,next="",loaded=0;
+let token="",generation=0,busy=false,next="",loaded=0,jobActions=false,actionBusy=false;
 const browser=document.querySelector('meta[name="gmag-browser-access"]')?.content||"";
 const connected=()=>!!(browser||token);
 const headers=()=>({...browser?{"X-GMAG-Browser":browser}:{Authorization:"Bearer "+token},"Content-Type":"application/json"});
@@ -24,6 +24,7 @@ el("filter").oninput=filterLoaded;el("state-filter").onchange=filterLoaded;
 function msg(text){el("message").textContent=text;}
 function clear(){
  for(const [name,g] of groups){if(g.details.open)opened.add(name);else opened.delete(name);}
+ jobActions=false;el("reload-queue").hidden=true;
  groups.clear();seen.clear();el("users").replaceChildren();next="";loaded=0;el("progress").textContent="";el("counts").textContent="Not connected.";el("more").hidden=true;filterLoaded();
 }
 function cell(row,tag,text){const c=document.createElement(tag);c.textContent=text;row.append(c);return c;}
@@ -50,6 +51,16 @@ function append(job){
    }
   }catch{}
  }
+ if(jobActions&&job.OutputPresent&&["completed","failed"].includes(job.State)){
+  const again=document.createElement("button");again.textContent="Run again (original inputs)";
+  again.onclick=()=>{
+   if(!jobActions||busy||actionBusy||!connected()||!again.isConnected)return;
+   if(!confirm("Create a new job from the frozen original inputs of "+job.Job+"? Existing results will be preserved."))return;
+   const requestID=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+   jobAction("rerun",{Job:job.Job,RequestID:requestID},again);
+  };
+  tr.children[0].append(document.createElement("br"),again);
+ }
  g.body.append(tr);loaded++;
  const item={job,row:tr,panel:null};g.jobs.push(item);
  if(job.OutputPresent&&["completed","failed","output_unverified"].includes(job.State)){
@@ -74,6 +85,7 @@ async function load(reset){
   const data=await res.json();
   if(current!==generation)return;
   if(data.Protocol!=="gmag-mumax-origin-history/1")throw Error("Unexpected history protocol.");
+  jobActions=data.JobActions===true;el("reload-queue").hidden=!jobActions;
   for(const job of data.Jobs)append(job);
   filterLoaded();
   next=data.Next;
@@ -87,6 +99,25 @@ el("connect").onclick=()=>{generation++;token=el("token").value;el("token").valu
 el("disconnect").onclick=()=>{generation++;token="";el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";el("refresh").disabled=true;msg("Disconnected.");};
 el("refresh").onclick=()=>load(true);
 el("more").onclick=()=>load(false);
+el("reload-queue").onclick=()=>jobAction("reload",{},el("reload-queue"));
+
+async function jobAction(action,body,button){
+ if(!connected()||!jobActions||busy||actionBusy)return;
+ const current=generation;actionBusy=true;button.disabled=true;
+ let notice="";
+ try{
+  const res=await resultRequest(action,body);
+  if(!res.ok)throw Error("Job action not confirmed ("+res.status+"). Refresh history before repeating.");
+  const data=await res.json();
+  if(data.Protocol!=="gmag-mumax-job-action/1"||data.Action!==action)throw Error("Unexpected job action response. Refresh history.");
+  if(action==="rerun"&&typeof data.NewJob!=="string")throw Error("Missing new job identity. Refresh history.");
+  notice=action==="rerun"?"New queued job: "+data.NewJob:"Queue reloaded.";
+ }catch(e){notice=e.message;}
+ finally{
+  actionBusy=false;button.disabled=false;
+  if(current===generation){await load(true);if(current===generation)msg(notice);}
+ }
+}
 
 async function resultRequest(route,body){
  return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:headers(),body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(35000)});
