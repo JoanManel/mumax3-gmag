@@ -15,8 +15,6 @@ jobs:
         with:
           go-version: '1.22.4'
           cache: false
-      - run: go test ./cmd/mumax3-server/internal/gpucontrol
-      - run: go test cmd/mumax3-server/admission.go cmd/mumax3-server/admission_test.go
       - run: go test ./cmd/mumax3-server
       - if: runner.os == 'Linux'
-        run: go test -race cmd/mumax3-server/admission.go cmd/mumax3-server/admission_test.go
+        run: go test -race ./cmd/mumax3-server

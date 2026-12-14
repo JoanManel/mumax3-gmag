@@ -60,8 +60,12 @@ func main() {
 	var err error
 	thisHost, _, err = net.SplitHostPort(thisAddr)
 	util.FatalErr(err)
-	DetectMumax()
-	DetectGPUs()
+	if err := configureGPUVisibility(); err != nil { log.Fatal(err) }
+	if len(gpuUUIDs) == 0 {
+		DetectMumax()
+		DetectGPUs()
+	}
+	gpuPermissions.init(len(GPUs), len(gpuUUIDs) == 0)
 	LoadJobs()
 
 	http.HandleFunc("/do/", HandleRPC)

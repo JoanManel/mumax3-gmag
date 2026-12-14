@@ -41,16 +41,6 @@ func (p *Process) Host() string {
 // The compute service asks storage nodes for a job, runs it,
 // saves results over httpfs and notifies storage when ready.
 func RunComputeService() {
-	runComputeService(nil)
-}
-
-// A non-nil controller is an internal integration seam, not a startup option.
-// The production entry point still selects the unmodified upstream path.
-func runComputeService(control *controlledCompute) {
-	if control != nil {
-		control.run()
-		return
-	}
 
 	if len(GPUs) == 0 {
 		return
@@ -65,7 +55,12 @@ func runComputeService(control *controlledCompute) {
 	for {
 		gpu := <-idle // take an available GPU
 		GUIAddr := fmt.Sprint(thisHost+":", GUI_PORT+gpu)
-		ID := WaitForJob() // take an available job
+		ID := WaitForGPUJob(gpu) // take an available job
+		if ID == "" {
+			idle <- gpu
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
 		go func() {
 
 			defer func() {
@@ -74,6 +69,7 @@ func runComputeService(control *controlledCompute) {
 				delete(Processes, ID)
 				WUnlock()
 				// add GPU number back to idle stack
+				gpuPermissions.finish(gpu)
 				idle <- gpu
 			}()
 
@@ -106,7 +102,9 @@ func WaitForJob() string {
 	return ID
 }
 
-func FindJob() string {
+func FindJob() string { return findJobForGPU(-1) }
+
+func findJobForGPU(gpu int) string {
 
 	// quickly list peers first
 	RLock()
@@ -119,7 +117,9 @@ func FindJob() string {
 
 	// then do slow RPC calls without blocking the rest of the program
 	for _, addr := range p {
+		if gpu >= 0 && !gpuPermissions.begin(gpu) { return "" }
 		ID, _ := RPCCall(addr, "GiveJob", thisAddr)
+		if gpu >= 0 && ID == "" { gpuPermissions.finish(gpu) }
 		if ID != "" {
 			return ID
 		}
@@ -157,6 +157,10 @@ func NewProcess(ID string, gpu int, webAddr string) *Process {
 	cacheFlag := fmt.Sprint(`-cache=`, *flag_cachedir)
 	forceFlag := `-f=0`
 	cmd := exec.Command(command, gpuFlag, httpFlag, cacheFlag, forceFlag, inputURL)
+	if len(gpuUUIDs) > 0 {
+		cmd = exec.Command(command, "-gpu=0", httpFlag, cacheFlag, forceFlag, inputURL)
+		cmd.Env = singleGPUEnv(cmd.Environ(), gpuUUIDs[gpu])
+	}
 
 	// Pipe stdout, stderr to log file over httpfs
 	outDir := util.NoExt(inputURL) + ".out"
