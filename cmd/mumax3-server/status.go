@@ -35,6 +35,7 @@ func (*status) Ports() string                  { return *flag_ports }
 func (*status) ThisAddr() string               { return thisAddr }
 func (*status) Uptime() time.Duration          { return Since(time.Now(), upSince) }
 func (*status) MumaxVersion() string           { return MumaxVersion }
+func (*status) GPUControls() []gpuControlView { return gpuControlSnapshot() }
 func (*status) GPUs() []string                 { return GPUs }
 func (*status) Processes() map[string]*Process { return Processes }
 func (*status) Users() map[string]*User        { return Users }
@@ -116,6 +117,21 @@ Uptime: {{.Uptime}} <br/>
 	{{end}}
 	<br/>
 	
+	{{with .GPUControls}}
+		<table><tr><th>GPU</th><th>UUID</th><th>Permission</th><th>Activity</th><th>Control (local browser)</th></tr>
+		{{range .}}<tr><td>{{.Slot}}</td><td>{{.UUID}}</td><td>{{if .Enabled}}Enabled{{else}}Disabled{{end}}</td><td>{{if .Busy}}{{if .Enabled}}Busy{{else}}Draining{{end}}{{else}}Idle{{end}}</td><td><button type="button" data-uuid="{{.UUID}}" data-enabled="{{if .Enabled}}false{{else}}true{{end}}" onclick="setGPU(this)">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></td></tr>{{end}}
+		</table>
+		<script>
+		async function setGPU(button) {
+		  button.disabled = true;
+		  try {
+		    const r = await fetch("/gpu-control/permission", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({uuid:button.dataset.uuid,enabled:button.dataset.enabled==="true"})});
+		    if (!r.ok) throw new Error(await r.text());
+		    location.reload();
+		  } catch(e) { alert(e.message); button.disabled=false; }
+		}
+		</script>
+	{{end}}
 	{{with .GPUs}}
 		{{range $i, $v := .}}
 			<b>GPU{{$i}}</b>: {{$v}}<br/>

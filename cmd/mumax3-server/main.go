@@ -68,6 +68,8 @@ func main() {
 	gpuPermissions.init(len(GPUs), len(gpuUUIDs) == 0)
 	LoadJobs()
 
+	http.HandleFunc("/gpu-control/status", gpuStatusHTTP)
+	http.HandleFunc("/gpu-control/permission", gpuPermissionHTTP)
 	http.HandleFunc("/do/", HandleRPC)
 	http.HandleFunc("/", HandleStatus)
 	httpfs.RegisterHandlers()
