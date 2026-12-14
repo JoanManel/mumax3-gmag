@@ -35,6 +35,8 @@ func (*status) Ports() string                  { return *flag_ports }
 func (*status) ThisAddr() string               { return thisAddr }
 func (*status) Uptime() time.Duration          { return Since(time.Now(), upSince) }
 func (*status) MumaxVersion() string           { return MumaxVersion }
+func (*status) GPUMode() string { return *flagGPUMode }
+func (*status) ManualGPUControl() bool { return *flagGPUMode == "standalone" }
 func (*status) GPUControls() []gpuControlView { return gpuControlSnapshot() }
 func (*status) GPUs() []string                 { return GPUs }
 func (*status) Processes() map[string]*Process { return Processes }
@@ -118,19 +120,22 @@ Uptime: {{.Uptime}} <br/>
 	<br/>
 	
 	{{with .GPUControls}}
-		<table><tr><th>GPU</th><th>UUID</th><th>Permission</th><th>Activity</th><th>Control (local browser)</th></tr>
-		{{range .}}<tr><td>{{.Slot}}</td><td>{{.UUID}}</td><td>{{if .Enabled}}Enabled{{else}}Disabled{{end}}</td><td>{{if .Busy}}{{if .Enabled}}Busy{{else}}Draining{{end}}{{else}}Idle{{end}}</td><td><button type="button" data-uuid="{{.UUID}}" data-enabled="{{if .Enabled}}false{{else}}true{{end}}" onclick="setGPU(this)">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></td></tr>{{end}}
+		<b>GPU mode:</b> {{$.GPUMode}}<br/>
+		<table><tr><th>GPU</th><th>UUID</th><th>Permission</th><th>Activity</th>{{if $.ManualGPUControl}}<th>Control (local browser)</th>{{end}}</tr>
+		{{range .}}<tr><td>{{.Slot}}</td><td>{{.UUID}}</td><td>{{if .Enabled}}Enabled{{else}}Disabled{{end}}</td><td>{{if .Busy}}{{if .Enabled}}Busy{{else}}Draining{{end}}{{else}}Idle{{end}}</td>{{if $.ManualGPUControl}}<td><button type="button" data-uuid="{{.UUID}}" data-enabled="{{if .Enabled}}false{{else}}true{{end}}" onclick="setGPU(this)">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></td>{{end}}</tr>{{end}}
 		</table>
+		{{if $.ManualGPUControl}}
 		<script>
 		async function setGPU(button) {
 		  button.disabled = true;
 		  try {
-		    const r = await fetch("/gpu-control/permission", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({uuid:button.dataset.uuid,enabled:button.dataset.enabled==="true"})});
+		    const r = await fetch("/gpu-control/manual", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({uuid:button.dataset.uuid,enabled:button.dataset.enabled==="true"})});
 		    if (!r.ok) throw new Error(await r.text());
 		    location.reload();
 		  } catch(e) { alert(e.message); button.disabled=false; }
 		}
 		</script>
+		{{end}}
 	{{end}}
 	{{with .GPUs}}
 		{{range $i, $v := .}}

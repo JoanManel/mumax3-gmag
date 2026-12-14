@@ -52,6 +52,7 @@ const GUI_PORT = 35367 // base port number for GUI (to be incremented by GPU num
 
 func main() {
 	flag.Parse()
+	if err := validateGPUMode(); err != nil { log.Fatal(err) }
 
 	IPs = parseIPs()
 	MinPort, MaxPort = parsePorts()
@@ -70,6 +71,7 @@ func main() {
 
 	http.HandleFunc("/gpu-control/status", gpuStatusHTTP)
 	http.HandleFunc("/gpu-control/permission", gpuPermissionHTTP)
+	http.HandleFunc("/gpu-control/manual", gpuManualHTTP)
 	http.HandleFunc("/do/", HandleRPC)
 	http.HandleFunc("/", HandleStatus)
 	httpfs.RegisterHandlers()

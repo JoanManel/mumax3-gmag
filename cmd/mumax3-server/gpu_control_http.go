@@ -2,6 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"crypto/subtle"
 	"io"
 	"mime"
 	"net"
@@ -9,6 +13,25 @@ import (
 	"net/url"
 	"strings"
 )
+
+var flagGPUMode = flag.String("gpu-mode", "standalone", "GPU authorization mode: standalone or managed")
+var managedGPUKey string
+
+func validateGPUMode() error {
+	switch *flagGPUMode {
+	case "standalone":
+		return nil
+	case "managed":
+		if *flagGPUUUIDs == "" { return fmt.Errorf("managed mode requires -gpu-uuids") }
+		managedGPUKey = os.Getenv("GMAG_GPU_CONTROL_TOKEN")
+		if len(managedGPUKey) < 32 || strings.ContainsAny(managedGPUKey," \r\n\t") {
+			return fmt.Errorf("managed mode requires GMAG_GPU_CONTROL_TOKEN (at least 32 characters, no whitespace)")
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid -gpu-mode: %q", *flagGPUMode)
+	}
+}
 
 type gpuControlView struct {
 	Slot int `json:"slot"`
@@ -53,7 +76,20 @@ func localGPURequest(r *http.Request) bool {
 	}
 	return true
 }
+// Standalone browser and managed agent use mutually exclusive mutation routes.
+func gpuManualHTTP(w http.ResponseWriter,r *http.Request) {
+	if *flagGPUMode != "standalone" { http.Error(w,"manual GPU control disabled",403); return }
+	applyGPUPermission(w,r)
+}
 func gpuPermissionHTTP(w http.ResponseWriter,r *http.Request) {
+	if *flagGPUMode != "managed" { http.Error(w,"external GPU control disabled",403); return }
+	if !localGPURequest(r) || r.Header.Get("Origin") != "" || managedGPUKey == "" ||
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")),[]byte("Bearer "+managedGPUKey)) != 1 {
+		http.Error(w,"managed GPU control requires authenticated local agent",403); return
+	}
+	applyGPUPermission(w,r)
+}
+func applyGPUPermission(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost{w.Header().Set("Allow","POST");http.Error(w,"POST required",405);return}
 	if !localGPURequest(r){http.Error(w,"GPU control requires a local browser or local agent",403);return}
 	media,_,err:=mime.ParseMediaType(r.Header.Get("Content-Type"))

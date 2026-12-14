@@ -12,13 +12,17 @@ is local activity only, not verified remote publication or physical release.
 
 
 ## Local control
-GET /gpu-control/status returns configured UUIDs, enabled and busy flags.
-POST /gpu-control/permission with JSON {"uuid":"GPU-...","enabled":true}
-changes one permission. Mutations require a loopback client and loopback Host;
-browser Origin must match if supplied. No token in UI. The original status page
-shows the controls; use localhost or a loopback IP to change permissions.
-Remote users may monitor but cannot change GPU permissions. Existing RPC and
-simulation controls are untouched. This is a minimal native API, not a claim
-of compatibility with the previous GPUadmin managed contract. The adapter
-must explicitly be reviewed before deployment. State is in memory; explicit
-UUID mode starts disabled on every restart. No physical release certificate.
+Select -gpu-mode standalone (default) or -gpu-mode managed at startup.
+Managed requires explicit -gpu-uuids and a private GMAG_GPU_CONTROL_TOKEN
+environment variable (at least 32 characters, no whitespace).
+GET /gpu-control/status returns UUID, enabled and busy flags in either mode.
+Standalone: POST /gpu-control/manual, local browser controls shown.
+Managed: POST /gpu-control/permission, local agent only, Authorization:
+Bearer <token>; browser Origin rejected. Manual route rejects all requests,
+even stale pages. Both mutation routes accept JSON {"uuid":"GPU-...","enabled":true}
+and require loopback source and Host. No token in the page.
+Remote clients can monitor. No automatic mode change on disconnect.
+Existing simulation controls, RPC, queue and publication are untouched.
+This minimal API is not the previous GPUadmin managed contract; coordinate
+adapter changes before deployment. State remains in memory and explicit UUID
+mode starts disabled on restart. No physical release certificate.
