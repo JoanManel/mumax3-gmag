@@ -76,7 +76,7 @@ function append(job){
  }
 }
 async function load(reset){
- if(!connected()||busy)return;
+ if(!connected()||busy||actionBusy)return;
  if(reset)clear();
  const current=generation;busy=true;el("more").disabled=true;el("refresh").disabled=true;
  try{

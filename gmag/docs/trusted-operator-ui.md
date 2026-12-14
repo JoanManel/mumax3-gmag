@@ -24,8 +24,8 @@ Protected origin JSON may contain `"TrustedDashboardClients": "127.0.0.1/32"`
 or explicit comma-separated canonical CIDRs for approved direct browser IPs
 (e.g. a documentation-only 192.0.2.10/32). Outside loopback TLS remains
 mandatory; choose the smallest permitted scopes and restrict the listener
-with network policy. No anonymous access to grants, file transport, worker
-credentials, reload or mutations. Ordinary history, final output listing
+with network policy. No anonymous access to grants, file transport or worker credentials.
+Optional ordinary dashboard actions are separately enabled by DashboardJobActions. Ordinary history, final output listing
 and attachments use the trusted browser capability; existing file validation
 and read budgets remain. No trust of X-Forwarded-For or proxies. A proxy
 or tunnel may collapse client identities; do not enable behind one unless
@@ -59,6 +59,4 @@ synthetic UI behavior. No physical or live lab validation yet.
 ## Remaining compatibility
 
 T2a adds optional per-attempt local GUI; see [simulation GUI](simulation-gui.md). T2b adds explicitly configured direct trusted-LAN access through a separate TLS worker GUI listener and origin mapping; physical acceptance remains pending. No new server kill endpoint. A GUI is an arbitrary MuMax command console for trusted users, not a sandbox. Do not equate operator interruption with GPU reallocation.
-T3: review safe job reload/requeue/removal under protected origin ownership,
-retaining receipts/attempt evidence; do not expose legacy kill/rm RPCs to
-the protected origin or erase a completed/uncertain ledger to emulate them.
+T3a adds explicit ordinary queue reload and frozen-input reruns; see [job actions](job-actions.md). T3b explicit interruption and safe retirement of results remain pending. Do not expose legacy kill/rm RPCs or erase a completed/uncertain ledger to emulate them.

@@ -108,3 +108,50 @@ func TestSimulationGUILinksUseOnlyMappedActiveGrant(t *testing.T){
  page.Jobs[0].SimulationGUI=""
  if e=p.addSimulationGUILinks(&page);e!=nil||page.Jobs[0].SimulationGUI!=""{t.Fatal("stale active grant exposed",page,e)}
 }
+
+func TestOrdinaryJobActionsScopeAndHiddenStaging(t *testing.T){
+ root:=t.TempDir()
+ t.Chdir(root)
+ previousAddr,previousUsers:=thisAddr,Users
+ thisAddr="127.0.0.1:12345"
+ defer func(){thisAddr=previousAddr;Users=previousUsers}()
+ l,e:=origingrant.Initialize(filepath.Join(t.TempDir(),"origin.db"),root);if e!=nil{t.Fatal(e)}
+ defer l.Close()
+ for _,name:=range []string{"user/queued.mx3","user/.gmag-rerun-incomplete/partial.mx3","user/nested/visible.mx3"}{
+  file:=filepath.Join(root,filepath.FromSlash(name))
+  if e=os.MkdirAll(filepath.Dir(file),0700);e!=nil{t.Fatal(e)}
+  if e=os.WriteFile(file,[]byte("fixture"),0600);e!=nil{t.Fatal(e)}
+ }
+ access,e:=browseraccess.New("127.0.0.1/32");if e!=nil{t.Fatal(e)}
+ p:=&protectedOrigin{ledger:l,creds:originCredentials{Admin:strings.Repeat("a",64),Workers:map[string]string{"fixture":strings.Repeat("b",64)}},files:attemptfs.Store{InputRoot:root},dashboardAccess:access}
+ origin:="http://"+thisAddr
+ call:=func(method,path,body,cap,bearer,peer,requestOrigin string,want int)string{
+  t.Helper()
+  r:=httptest.NewRequest(method,origin+path,strings.NewReader(body))
+  r.RemoteAddr=peer;r.Header.Set("Content-Type","application/json")
+  if cap!=""{r.Header.Set(browseraccess.Header,cap)}
+  if bearer!=""{r.Header.Set("Authorization","Bearer "+bearer)}
+  if requestOrigin!=""{r.Header.Set("Origin",requestOrigin)}
+  w:=httptest.NewRecorder();p.ServeHTTP(w,r)
+  if w.Code!=want{t.Fatal(path,w.Code,want,w.Body.String())}
+  return w.Body.String()
+ }
+ local:="127.0.0.1:4567"
+ html:=call("GET","/dashboard","","","",local,"",200)
+ _,part,ok:=strings.Cut(html,"name=\"gmag-browser-access\" content=\"");if !ok{t.Fatal("missing capability")}
+ cap,_,ok:=strings.Cut(part,"\"");if !ok{t.Fatal("invalid capability")}
+ reload:="/gmag/v1/dashboard-reload"
+ rerun:="/gmag/v1/dashboard-rerun"
+ call("POST",reload,"{}",cap,"",local,origin,403)
+ p.dashboardJobActions=true
+ call("POST",reload,"{}","","",local,origin,401)
+ call("POST",reload,"{}",cap,"","192.0.2.1:4567",origin,401)
+ call("POST",reload,"{}",cap,"",local,"",401)
+ call("POST",reload,"{}",cap,p.creds.Workers["fixture"],local,origin,403)
+ call("POST",reload,"{}",cap,"",local,origin,200)
+ if u:=Users["user"];u==nil||len(u.Jobs)!=2{t.Fatal("hidden staging admitted",Users)}
+ call("POST",rerun,`{"Job":"user/queued.mx3","RequestID":"11111111111111111111111111111111"}`,cap,"",local,origin,409)
+ call("POST",rerun,`{"Job":"../escape.mx3","RequestID":"11111111111111111111111111111111"}`,cap,"",local,origin,400)
+ call("POST","/gmag/v1/reload","{}",cap,"",local,origin,401)
+ call("POST","/gmag/v1/grant","{}",cap,"",local,origin,401)
+}
