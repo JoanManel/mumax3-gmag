@@ -18,7 +18,7 @@ JOBS = [
          OutputPresent=j % 3 != 0, DurationNS="1s")
     for u in range(24) for j in range(100)
 ]
-STATE = {"mode": "standalone", "unavailable": False, "mutation": 0, "trusted": False}
+STATE = {"mode": "standalone", "unavailable": False, "mutation": 0, "trusted": False, "job_actions": []}
 CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 class Fixture(BaseHTTPRequestHandler):
@@ -89,7 +89,12 @@ class Fixture(BaseHTTPRequestHandler):
             self.json(dict(Protocol="gmag-mumax-origin-history/1", Jobs=page,
                            Next=page[-1]["Job"] if len(rows)>len(page) else "",
                            Counts={"completed": 1584, "uncertain": 816},
-                           Total=len(JOBS), ObservedAt="2026-01-01T00:00:00Z"))
+                           JobActions=STATE["trusted"], Total=len(JOBS), ObservedAt="2026-01-01T00:00:00Z"))
+        elif self.path in ("/gmag/v1/dashboard-reload", "/gmag/v1/dashboard-rerun"):
+            action = self.path.rsplit("-",1)[1]
+            STATE["job_actions"].append((action,data))
+            self.json(dict(Protocol="gmag-mumax-job-action/1", Action=action,
+                           NewJob="user-00/gmag-rerun-"+data.get("RequestID","")+"/job-0002.mx3" if action=="rerun" else ""))
         elif self.path == "/gmag/v1/dashboard-results":
             directory = data["Directory"]
             entries = ([dict(Name="table.txt", Directory=False, Bytes=9)]
@@ -140,6 +145,8 @@ def main():
             page.goto(base+"/dashboard")
             connect(page)
             expect(page.locator("#progress")).to_contain_text("100 loaded")
+            expect(page.locator("#reload-queue")).to_be_hidden()
+            expect(page.get_by_role("button",name="Run again (original inputs)")).to_have_count(0)
             for n in range(2,25):
                 page.locator("#more").click()
                 expect(page.locator("#progress")).to_contain_text(f"{n*100} loaded;")
@@ -196,6 +203,16 @@ def main():
             links=page.get_by_role("link",name="Open simulation GUI (if ready)")
             expect(links).to_have_count(1)
             expect(links).to_have_attribute("href","https://192.0.2.1:35500/gmag-open/"+"a"*32)
+            page.locator("#reload-queue").click()
+            expect(page.locator("#message")).to_have_text("Queue reloaded.")
+            assert STATE["job_actions"] == [("reload", {})]
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button",name="Run again (original inputs)").first.click()
+            expect(page.locator("#message")).to_contain_text("New queued job:")
+            action,body=STATE["job_actions"][-1]
+            assert action=="rerun" and body["Job"]=="user-00/job-0002.mx3"
+            assert len(body["RequestID"])==32 and all(ch in "0123456789abcdef" for ch in body["RequestID"])
+            assert len(STATE["job_actions"])==2
             assert not errors, errors
             browser.close()
     finally:
