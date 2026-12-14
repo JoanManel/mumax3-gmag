@@ -1,6 +1,7 @@
 package protectedworker
 
 import (
+ "context"
  "errors"
  "net"
  "net/http"
@@ -26,12 +27,16 @@ type simulationView struct {
  job,reported,address string
  server *http.Server
  transport *http.Transport
+ ctx context.Context
+ cancel context.CancelFunc
+ proxy *httputil.ReverseProxy
 }
 func NewSimulationViews()*SimulationViews{
  return &SimulationViews{active:map[gpucontrol.Token]*simulationView{}}
 }
 func(v *SimulationViews) open(t gpucontrol.Token,job string)(func(string)error,func()){
- entry:=&simulationView{token:t,job:job}
+ ctx,cancel:=context.WithCancel(context.Background())
+ entry:=&simulationView{token:t,job:job,ctx:ctx,cancel:cancel}
  v.mu.Lock();v.active[t]=entry;v.mu.Unlock()
  report:=func(addr string)error{
   v.mu.Lock();defer v.mu.Unlock()
@@ -41,6 +46,7 @@ func(v *SimulationViews) open(t gpucontrol.Token,job string)(func(string)error,f
  closeView:=func(){
   v.mu.Lock()
   if v.active[t]!=entry{v.mu.Unlock();return}
+  entry.cancel()
   delete(v.active,t)
   server,tr:=entry.server,entry.transport
   v.mu.Unlock()
@@ -76,6 +82,8 @@ func(s *simulationView) report(addr string)error{
   r.Out.Header.Del("Cookie")
   r.Out.Header.Del("Origin")
   r.Out.Header.Del("Referer")
+  r.Out.Header.Del("Upgrade")
+  r.Out.Header.Del("Connection")
   if r.Out.URL.Path==entry{r.Out.URL.Path="/";r.Out.URL.RawPath=""}
  },ModifyResponse:func(r *http.Response)error{
   r.Header.Del("Set-Cookie")
@@ -84,7 +92,7 @@ func(s *simulationView) report(addr string)error{
   r.Header.Set("Referrer-Policy","same-origin")
   r.Header.Set("X-Frame-Options","DENY")
   r.Header.Set("X-Content-Type-Options","nosniff")
-  if r.StatusCode>=300&&r.StatusCode<400{return errors.New("unexpected GUI redirect")}
+  if r.StatusCode==101||r.StatusCode>=300&&r.StatusCode<400{return errors.New("unexpected GUI redirect")}
   return nil
  }}
  handler:=http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
@@ -93,26 +101,10 @@ func(s *simulationView) report(addr string)error{
   if e!=nil||host!="127.0.0.1"||r.Host!=address||r.URL.RawPath!=""||r.URL.RawQuery!=""{
    http.Error(w,"invalid simulation GUI target",403);return
   }
-  if r.Header.Get("Origin")!=""&&r.Header.Get("Origin")!=origin{http.Error(w,"invalid simulation GUI origin",403);return}
-  site:=r.Header.Get("Sec-Fetch-Site")
-  switch r.Method{
-  case "GET":
-   if r.URL.Path!=entry{
-    if !(strings.HasPrefix(r.URL.Path,"/plot/")||strings.HasPrefix(r.URL.Path,"/render/"))||r.Referer()!=origin+entry||(site!=""&&site!="same-origin"){
-     http.NotFound(w,r);return
-    }
-   }
-  case "POST","PUT":
-   if r.URL.Path!=entry||r.Header.Get("Origin")!=origin||(site!=""&&site!="same-origin"){
-    http.Error(w,"same-origin simulation event required",403);return
-   }
-   r.Body=http.MaxBytesReader(w,r.Body,64*1024)
-  default:http.Error(w,"unsupported GUI method",405);return
-  }
-  proxy.ServeHTTP(w,r)
+  s.serve(w,r,origin,entry)
  })
  server:=&http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}
- s.reported=addr;s.address=origin+entry;s.server=server;s.transport=tr
+ s.reported=addr;s.address=origin+entry;s.server=server;s.transport=tr;s.proxy=proxy
  go func(){_ = server.Serve(l)}()
  return nil
 }
@@ -121,4 +113,34 @@ func(v *SimulationViews) URL(s gpucontrol.DurableStatus)string{
  v.mu.Lock();defer v.mu.Unlock()
  if entry:=v.active[s.Token];entry!=nil&&entry.job==s.JobID&&entry.token.UUID==s.Identity.UUID{return entry.address}
  return ""
+}
+
+ // serve applies the same narrow native GUI route policy on either gateway.
+ // Cancellation on launcher exit also cancels already forwarded remote events.
+func(s *simulationView) serve(w http.ResponseWriter,r *http.Request,origin,entry string){
+ w.Header().Set("Cache-Control","no-store")
+ if s.ctx.Err()!=nil{http.NotFound(w,r);return}
+ if r.URL.RawPath!=""||r.URL.RawQuery!=""||r.Header.Get("Upgrade")!=""{
+  http.Error(w,"invalid simulation GUI target",403);return
+ }
+ if r.Header.Get("Origin")!=""&&r.Header.Get("Origin")!=origin{http.Error(w,"invalid simulation GUI origin",403);return}
+ site:=r.Header.Get("Sec-Fetch-Site")
+ switch r.Method{
+ case "GET":
+  if r.URL.Path!=entry{
+   if !(strings.HasPrefix(r.URL.Path,"/plot/")||strings.HasPrefix(r.URL.Path,"/render/"))||r.Referer()!=origin+entry||(site!=""&&site!="same-origin"){
+    http.NotFound(w,r);return
+   }
+  }
+ case "POST","PUT":
+  if r.URL.Path!=entry||r.Header.Get("Origin")!=origin||(site!=""&&site!="same-origin"){
+   http.Error(w,"same-origin simulation event required",403);return
+  }
+  r.Body=http.MaxBytesReader(w,r.Body,64*1024)
+ default:http.Error(w,"unsupported GUI method",405);return
+ }
+ ctx,cancel:=context.WithCancel(r.Context());defer cancel()
+ stop:=context.AfterFunc(s.ctx,cancel);defer stop()
+ if s.ctx.Err()!=nil{http.NotFound(w,r);return}
+ s.proxy.ServeHTTP(w,r.WithContext(ctx))
 }

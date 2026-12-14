@@ -137,7 +137,13 @@ func TestSimulationGUIFingerprint(t *testing.T){
  w.SimulationGUI=true
  b,e:=effectiveFingerprint(w,o,ids,testCoordToken);require(t,e)
  if a==b{t.Fatal("GUI policy not enrolled")}
+ local:=b
+ w.SimulationGUIRemote=[]string{"fixture-remote-policy"}
+ b,e=effectiveFingerprint(w,o,ids,testCoordToken);require(t,e)
+ if b==local{t.Fatal("remote GUI policy not enrolled")}
  w.SimulationGUI=false
+ _,e=effectiveFingerprint(w,o,ids,testCoordToken);expect(t,e,ErrIdentity)
+ w.SimulationGUIRemote=nil
  b,e=effectiveFingerprint(w,o,ids,testCoordToken);require(t,e)
  if a!=b{t.Fatal("disabled policy changed baseline")}
 }

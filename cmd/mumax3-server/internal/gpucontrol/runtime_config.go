@@ -29,6 +29,7 @@ type EffectiveWorker struct {
 	ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval         time.Duration
  BulkTimeout time.Duration
  SimulationGUI bool
+ SimulationGUIRemote []string
 }
 type EffectiveOrigin struct {
 	Address, OriginID, Worker, Credential string
@@ -268,6 +269,10 @@ func effectiveFingerprint(w EffectiveWorker, o CoordinationOptions, inventory []
  // Preserve old enrollment when the effective timeout is unchanged.
  if w.BulkTimeout!=0&&w.BulkTimeout!=w.RequestTimeout{descriptor=append(descriptor,[]any{"bulk-timeout",int64(w.BulkTimeout)})}
  if w.SimulationGUI{descriptor=append(descriptor,[]any{"simulation-gui","loopback-gateway-v1"})}
+ if len(w.SimulationGUIRemote)>0{
+  if !w.SimulationGUI{return "",ErrIdentity}
+  descriptor=append(descriptor,[]any{"simulation-gui-remote-v1",w.SimulationGUIRemote})
+ }
  raw,e:=json.Marshal(descriptor)
 	if e != nil {
 		return "", ErrIdentity

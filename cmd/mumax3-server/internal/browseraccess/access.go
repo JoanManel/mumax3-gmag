@@ -41,6 +41,9 @@ func New(config string)(*Access,error){
  return a,nil
 }
 
+// DirectClient checks the actual peer against explicit CIDRs, not forwarded headers.
+func(a *Access) DirectClient(r *http.Request)bool{return a.client(r)}
+
 func(a *Access) client(r *http.Request)bool{
  if a==nil{return false}
  host,_,e:=net.SplitHostPort(r.RemoteAddr);if e!=nil{return false}

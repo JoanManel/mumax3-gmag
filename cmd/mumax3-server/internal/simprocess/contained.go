@@ -85,7 +85,15 @@ func runContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []
 // existing normal child result, empty tree and successful authority close.
 func RunContainedWithEvidence(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,beforeGate func(ContainmentIdentity)error)(Result,error){
  if beforeGate==nil{return Result{ExitCode:-1},errors.New("containment recorder required")}
- return runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,nil,beforeGate)
+ return RunContainedWithEvidenceAndExit(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,beforeGate,nil)
+}
+
+// RunContainedWithEvidenceAndExit additionally notifies the caller when
+// the launcher exits, before waiting for any remaining descendants. The
+// callback is for revoking the optional UI, never for release evidence.
+func RunContainedWithEvidenceAndExit(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,beforeGate func(ContainmentIdentity)error,afterWait func())(Result,error){
+ if beforeGate==nil{return Result{ExitCode:-1},errors.New("containment recorder required")}
+ return runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,afterWait,beforeGate)
 }
 
 func runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func(),beforeGate func(ContainmentIdentity)error)(result Result,err error){

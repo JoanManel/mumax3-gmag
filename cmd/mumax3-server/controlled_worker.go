@@ -40,6 +40,8 @@ type workerSettings struct {
  Listen, AdminToken string
  TrustedLocalBrowser bool
  SimulationGUI bool
+ SimulationGUIRemote *protectedworker.RemoteGUIConfig
+ remoteGUIFingerprint []string
  UUIDs []string
  Origins []configuredOrigin
  Coordination *gpucontrol.CoordinationOptions
@@ -108,6 +110,14 @@ func runControlledWorker()error{
  var guiViews *protectedworker.SimulationViews
  gui:=""
  if settings.SimulationGUI{guiViews=protectedworker.NewSimulationViews();gui=simprocess.LoopbackGUI}
+ var remoteGUI *protectedworker.RemoteGUI
+ if settings.SimulationGUIRemote!=nil{
+  _,remotePort,re:=net.SplitHostPort(settings.SimulationGUIRemote.Listen)
+  if re!=nil||remotePort==port{return errors.New("separate remote GUI port required")}
+  if settings.Coordination!=nil{_,coordPort,_:=net.SplitHostPort(settings.Coordination.Listen);if remotePort==coordPort{return errors.New("remote GUI and coordination ports must differ")}}
+  remoteGUI,e=protectedworker.PrepareRemoteGUI(*settings.SimulationGUIRemote,guiViews);if e!=nil{return e}
+  settings.remoteGUIFingerprint=remoteGUI.Descriptor()
+ }
  seen:=map[string]bool{}
  for _,o:=range settings.Origins{
   if seen[o.OriginID]||o.Credential==settings.AdminToken{return errors.New("duplicate origin or shared admin credential")}
@@ -124,6 +134,9 @@ func runControlledWorker()error{
   if e=simprocess.ProbeContainment(settings.CgroupRoot,settings.WorkDir,env);e!=nil{return e}
   fmt.Println("Native containment preflight passed; no simulator or GPU probe executed")
   return nil
+ }
+ if !*workerInitialize&&!*managedRecoveryInspect&&remoteGUI!=nil{
+  if e=remoteGUI.Start();e!=nil{return e};defer remoteGUI.Close()
  }
  if mode=="managed"{return runManagedWorker(settings,env,origins,probe,request,heartbeat,poll)}
  // Explicit initialization is the only mode that probes CUDA. Ordinary

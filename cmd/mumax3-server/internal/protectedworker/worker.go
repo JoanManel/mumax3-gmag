@@ -244,14 +244,14 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	}()
 	var containment *containmentIntent
  if cfg.Contain{
-  result.Child,err=simprocess.RunContainedWithEvidence(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f,func(native simprocess.ContainmentIdentity)error{
+  result.Child,err=simprocess.RunContainedWithEvidenceAndExit(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f,func(native simprocess.ContainmentIdentity)error{
    snapshot:=m.ObserveRecovery()
    intent,e:=newContainmentIntent(snapshot,token,peer,grant.Job,native)
    if e!=nil{return e}
    if e=writeContainment(cfg.SpoolDir,token.OperationID+".containment-start.json",intent);e!=nil{return e}
    containment=&intent
    return nil
-  })
+  },closeGUI)
 	}else{
 		result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
 	}
