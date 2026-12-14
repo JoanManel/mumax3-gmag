@@ -83,6 +83,9 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/gmag/v1/dashboard-history":
             rows = [j for j in JOBS if j["Job"] > data["After"]]
             page = rows[:data["Limit"]]
+            if STATE["trusted"] and not data["After"]:
+                page[0] = dict(page[0], State="active", SimulationGUI="https://192.0.2.1:35500/gmag-open/"+"a"*32)
+                page[1] = dict(page[1], State="active", SimulationGUI="javascript:alert(1)")
             self.json(dict(Protocol="gmag-mumax-origin-history/1", Jobs=page,
                            Next=page[-1]["Job"] if len(rows)>len(page) else "",
                            Counts={"completed": 1584, "uncertain": 816},
@@ -189,6 +192,10 @@ def main():
             page.goto(base+"/dashboard")
             expect(page.locator("#progress")).to_contain_text("100 loaded")
             expect(page.locator("#token")).to_have_count(0)
+            page.locator("#users summary").first.click()
+            links=page.get_by_role("link",name="Open simulation GUI (if ready)")
+            expect(links).to_have_count(1)
+            expect(links).to_have_attribute("href","https://192.0.2.1:35500/gmag-open/"+"a"*32)
             assert not errors, errors
             browser.close()
     finally:

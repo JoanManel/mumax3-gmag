@@ -37,7 +37,7 @@ func GUIEndpoint(addr string)(string,error){
  host,port,e:=net.SplitHostPort(addr)
  ip,ie:=netip.ParseAddr(host)
  n,pe:=strconv.Atoi(port)
- if e!=nil||ie!=nil||pe!=nil||ip.IsUnspecified()||ip.IsMulticast()||ip.Is4In6()||ip.Zone()!=""||n<1||n>65535||net.JoinHostPort(ip.String(),strconv.Itoa(n))!=addr{
+ if e!=nil||ie!=nil||pe!=nil||ip.IsUnspecified()||ip.IsMulticast()||ip.Is4In6()||ip.Zone()!=""||n<1||n>65535||n==443||net.JoinHostPort(ip.String(),strconv.Itoa(n))!=addr{
   return "",errors.New("explicit canonical simulation GUI IP and port required")
  }
  return host,nil

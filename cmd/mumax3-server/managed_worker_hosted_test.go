@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/coordwire"
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+	"github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
+	"github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
 )
 
 func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFile string) {
@@ -65,6 +68,13 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	for admin == coord {
 		coord = "127.0.0.1:"+freePort(t)
 	}
+	remoteAddr:="127.0.0.1:"+freePort(t)
+ for remoteAddr==admin||remoteAddr==coord{remoteAddr="127.0.0.1:"+freePort(t)}
+ remoteCA,remoteCert,remoteKey:=testCertificates(t,net.ParseIP("127.0.0.1"))
+ trust,e:=peertransport.ReadCA(remoteCA);if e!=nil{t.Fatal(e)}
+ _,remoteTransport,e:=peertransport.New(remoteAddr,trust);if e!=nil{t.Fatal(e)}
+ defer remoteTransport.CloseIdleConnections()
+ remoteClient:=peertransport.Client(remoteTransport,5*time.Second)
 	keys := []any{[]any{"ci-host", fixtureGPU}}
 	mapping := []any{"gmag-gpu-mapping/1", "ci-recipient", "ci-profile", "1", keys, []any{[]any{"ci-scope", keys}}}
 	mp, err := coordwire.NewMapping(mapping)
@@ -76,7 +86,9 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 		env = append(env, "SystemRoot="+os.Getenv("SystemRoot"))
 	}
 	settings := workerSettings{
-		Mode: "managed", Database: filepath.Join(db, "worker.sqlite3"), NvidiaSMI: mock, Executable: mock,
+		Mode: "managed", SimulationGUI:true,
+  SimulationGUIRemote:&protectedworker.RemoteGUIConfig{Listen:remoteAddr,Clients:"127.0.0.1/32",Certificate:remoteCert,Key:remoteKey},
+  Database: filepath.Join(db, "worker.sqlite3"), NvidiaSMI: mock, Executable: mock,
 		WorkDir: t.TempDir(), SpoolDir: t.TempDir(), CgroupRoot: os.Getenv("GMAG_CGROUP_TEST_ROOT"),
 		Listen: admin, AdminToken: strings.Repeat("e",64), UUIDs: []string{fixtureGPU}, Environment: env,
 		Origins: []configuredOrigin{{Address: origin, OriginID: id, Worker: "worker-a", Credential: testWorker, CAFile: caFile}},
@@ -161,11 +173,22 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	if d["Activity"]!="running"||d["PeerMatch"]!="configured"||d["OriginID"]!=id||d["OperationID"]==""||d["Log"]!="present_unverified"{t.Fatal(d)}
 	checkLocal(true,false)
  firstOp:=d["OperationID"].(string)
+ remoteLink:="https://"+remoteAddr+"/gmag-open/"+firstOp
+ remoteCheck:=func(address string,want int){
+  t.Helper()
+  resp,e:=remoteClient.Get(address);if e!=nil{t.Fatal(e)}
+  b,e:=io.ReadAll(resp.Body);_ = resp.Body.Close()
+  if e!=nil||resp.StatusCode!=want||want==200&&string(b)!="SYNTHETIC TEST GUI GET"{t.Fatal(address,resp.StatusCode,string(b),e)}
+ }
+ remoteCheck(remoteLink,200)
+ remoteCheck("https://"+remoteAddr+"/coordination/v1/status",404)
+ remoteCheck("https://"+remoteAddr+"/control/v1/status",404)
  if d["ContainmentStart"]!="present_unverified"||d["ContainmentEmpty"]!="missing"{t.Fatal(d)}
  if code,_,e=call(coord,"GET","/control/v1/recovery",coordToken,nil);e!=nil||code!=404{t.Fatal(code,e)}
 	deny:=post("deny","44444444-5555-6666-7777-888888888888","1")
 	if deny["new_control_revision"]!="2"{t.Fatal(deny)}
  checkLocal(false,false)
+ remoteCheck(remoteLink,200)
 	code,s,e:=call(coord,"GET",prefix+"status",coordToken,nil)
 	if e!=nil||code!=200||profile(s)["logical_drained"]!=false{t.Fatal(code,s,e)}
 	if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
@@ -175,6 +198,7 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	})
 	checkLocal(false,true)
  verifyHostedContainmentRecords(t,settings.SpoolDir,firstOp,true)
+ remoteCheck(remoteLink,404)
  data,e:=os.ReadFile(filepath.Join(root,"user","nested","m.out","mock-result.txt"))
 	if e!=nil||!strings.Contains(string(data),"SYNTHETIC TEST ONLY"){t.Fatal(string(data),e)}
 	time.Sleep(1200*time.Millisecond)

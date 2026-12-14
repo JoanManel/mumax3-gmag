@@ -33,6 +33,7 @@ func(p *protectedOrigin) addSimulationGUILinks(page *historyPage)error{
  if len(p.guiWorkers)==0{return nil}
  for i:=range page.Jobs{
   job:=&page.Jobs[i]
+  job.SimulationGUI=""
   if job.State!=string(origingrant.Active){continue}
   rec,found,e:=p.ledger.LookupHistoryJob(job.Job)
   if e!=nil{return e}
