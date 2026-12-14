@@ -1,0 +1,12 @@
+// GMAG server smoke test: 03-field-step
+SetGridSize(64, 64, 1)
+SetCellSize(5e-9, 5e-9, 5e-9)
+Msat = 800e3
+Aex = 13e-12
+alpha = 0.03
+m = uniform(1, 0.1, 0.05)
+B_ext = vector(0.02, 0, 0.01)
+TableAutoSave(1e-10)
+run(2e-9)
+tablesave()
+save(m)
