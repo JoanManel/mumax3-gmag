@@ -18,7 +18,7 @@ JOBS = [
          OutputPresent=j % 3 != 0, DurationNS="1s")
     for u in range(24) for j in range(100)
 ]
-STATE = {"mode": "standalone", "unavailable": False, "mutation": 0}
+STATE = {"mode": "standalone", "unavailable": False, "mutation": 0, "trusted": False}
 CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 class Fixture(BaseHTTPRequestHandler):
@@ -48,14 +48,17 @@ class Fixture(BaseHTTPRequestHandler):
         }
         if self.path in static:
             name, mime = static[self.path]
-            self.send((ROOT / name).read_bytes(), mime)
+            data = (ROOT / name).read_bytes()
+            if STATE["trusted"] and mime == "text/html":
+                data = data.replace(b"<!-- GMAG_BROWSER_ACCESS -->", b'<meta name="gmag-browser-access" content="fixture-capability">')
+            self.send(data, mime)
         elif self.path == "/control/v1/status":
             self.control()
         else:
             self.json({}, 404)
 
     def control(self):
-        if self.headers.get("Authorization") != "Bearer " + SECRET:
+        if self.headers.get("Authorization") != "Bearer " + SECRET and not (STATE["trusted"] and self.headers.get("X-GMAG-Browser") == "fixture-capability"):
             self.json({}, 401)
             return
         if STATE["unavailable"]:
@@ -70,7 +73,7 @@ class Fixture(BaseHTTPRequestHandler):
                        Session="fixture", Revision="1", GPUs=[gpu]))
 
     def do_POST(self):
-        if self.headers.get("Authorization") != "Bearer " + SECRET:
+        if self.headers.get("Authorization") != "Bearer " + SECRET and not (STATE["trusted"] and self.headers.get("X-GMAG-Browser") == "fixture-capability"):
             self.json({}, 401)
             return
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -98,6 +101,7 @@ class Fixture(BaseHTTPRequestHandler):
             self.json({}, 404)
 
 def connect(page):
+    page.locator("#login summary").click()
     page.locator("#token").fill(SECRET)
     page.locator("#connect").click()
 
@@ -174,6 +178,17 @@ def main():
             STATE["unavailable"]=True
             expect(page.locator("#mode")).to_contain_text("unknown",timeout=10000)
             expect(page.locator("#rows button")).to_have_count(0)
+            STATE.update(trusted=True, unavailable=False, mode="standalone")
+            page.goto(base+"/")
+            expect(page.locator("#mode")).to_contain_text("Standalone")
+            expect(page.locator("#token")).to_have_count(0)
+            expect(page.get_by_role("button",name="Disable",exact=True)).to_be_visible()
+            STATE["mode"]="managed"
+            expect(page.locator("#mode")).to_contain_text("Managed",timeout=10000)
+            expect(page.locator("#rows button")).to_have_count(0)
+            page.goto(base+"/dashboard")
+            expect(page.locator("#progress")).to_contain_text("100 loaded")
+            expect(page.locator("#token")).to_have_count(0)
             assert not errors, errors
             browser.close()
     finally:

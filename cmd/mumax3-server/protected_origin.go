@@ -25,11 +25,13 @@ import (
 	"unicode"
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
+	"github.com/mumax/3/cmd/mumax3-server/internal/browseraccess"
 	"github.com/mumax/3/cmd/mumax3-server/internal/localdb"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
 )
 
 var (
+	trustedDashboardClients = flag.String("trusted-dashboard-clients","","Explicit comma-separated client CIDRs for ordinary read-only browser access")
 	protectedCert = flag.String("protected-origin-cert","","External TLS certificate chain PEM")
 	protectedKey = flag.String("protected-origin-key","","External TLS private key PEM")
 	protectedBulkTimeout = flag.Duration("protected-origin-bulk-timeout",0,"Optional longer authenticated file/seal/publication I/O deadline")
@@ -59,6 +61,7 @@ type protectedOrigin struct {
  bulkTimeout time.Duration
  historyObservation sync.Mutex
  resultObservation sync.Mutex
+ dashboardAccess *browseraccess.Access
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -312,9 +315,11 @@ func runProtected(root string)error{
   tlsConfig=&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{pair}}
  }
  if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
+ dashboardAccess,e:=browseraccess.New(*trustedDashboardClients);if e!=nil{return e}
  p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
  defer p.ledger.Close()
  p.bulkTimeout=*protectedBulkTimeout
+ p.dashboardAccess=dashboardAccess
  server:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:*protectedIOTimeout,WriteTimeout:*protectedIOTimeout,IdleTimeout:30*time.Second,TLSConfig:tlsConfig,TLSNextProto:map[string]func(*http.Server,*tls.Conn,http.Handler){}}
  fmt.Println("protected origin listening",thisAddr,"TLS",tlsEnabled)
  if tlsEnabled{return server.ListenAndServeTLS("","")}

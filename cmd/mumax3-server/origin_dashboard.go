@@ -117,13 +117,17 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
  if r.Host!=thisAddr||(r.Header.Get("Origin")!=""&&r.Header.Get("Origin")!=scheme+"://"+thisAddr)||r.URL.RawQuery!=""{http.Error(w,"invalid dashboard target",403);return}
  if r.URL.Path=="/dashboard"||r.URL.Path=="/dashboard.js"{
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
-  if r.URL.Path=="/dashboard"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,originDashboardPage)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,originDashboardScript)}
+  if r.URL.Path=="/dashboard"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,p.dashboardAccess.Page(originDashboardPage,r))}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,originDashboardScript)}
   return
  }
  if r.Method!="POST"{http.Error(w,"POST required",405);return}
- _,admin,ok:=p.authenticate(r)
- if !ok{http.Error(w,"unauthorized",401);return}
- if !admin{http.Error(w,"administrator required",403);return}
+ // The explicit trusted-browser capability covers only these ordinary
+ // read-only dashboard routes, never any worker or recovery authority.
+ if !p.dashboardAccess.Allows(r,scheme+"://"+thisAddr){
+  _,admin,ok:=p.authenticate(r)
+  if !ok{http.Error(w,"unauthorized",401);return}
+  if !admin{http.Error(w,"administrator required",403);return}
+ }
  if r.URL.Path=="/gmag/v1/dashboard-results"||r.URL.Path=="/gmag/v1/dashboard-download"{p.serveResults(w,r);return}
  var in historyRequest
  if e:=decodeOne(http.MaxBytesReader(w,r.Body,4096),&in);e!=nil||in.Limit<1||in.Limit>historyPageLimit||len(in.After)>1024{http.Error(w,"invalid history request",400);return}

@@ -38,6 +38,7 @@ type workerSettings struct {
  Mode string
  Database, NvidiaSMI, Executable, WorkDir, SpoolDir, Cache, CgroupRoot string
  Listen, AdminToken string
+ TrustedLocalBrowser bool
  UUIDs []string
  Origins []configuredOrigin
  Coordination *gpucontrol.CoordinationOptions
@@ -143,6 +144,7 @@ func runControlledWorker()error{
  defer m.Close()
  loop,e:=workerloop.New(m,bindings,origins,poll);if e!=nil{return e}
  control,e:=controlhttp.NewWithRecovery(m,settings.Listen,settings.AdminToken,settings.SpoolDir,origins);if e!=nil{return e}
+ if settings.TrustedLocalBrowser{if e=control.TrustLocalBrowser();e!=nil{return e}}
  listener,e:=net.Listen("tcp",settings.Listen);if e!=nil{return e}
  defer listener.Close()
  server:=&http.Server{Handler:control,ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}

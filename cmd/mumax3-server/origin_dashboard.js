@@ -1,6 +1,9 @@
 "use strict";
 const el=id=>document.getElementById(id);
 let token="",generation=0,busy=false,next="",loaded=0;
+const browser=document.querySelector('meta[name="gmag-browser-access"]')?.content||"";
+const connected=()=>!!(browser||token);
+const headers=()=>({...browser?{"X-GMAG-Browser":browser}:{Authorization:"Bearer "+token},"Content-Type":"application/json"});
 const groups=new Map(),seen=new Set(),opened=new Set();
 const browseEpoch=new WeakMap();
 function filterLoaded(){
@@ -52,11 +55,11 @@ function append(job){
  }
 }
 async function load(reset){
- if(!token||busy)return;
+ if(!connected()||busy)return;
  if(reset)clear();
  const current=generation;busy=true;el("more").disabled=true;el("refresh").disabled=true;
  try{
-  const res=await fetch("/gmag/v1/dashboard-history",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({After:next,Limit:100}),cache:"no-store",signal:AbortSignal.timeout(35000)});
+  const res=await fetch("/gmag/v1/dashboard-history",{method:"POST",headers:headers(),body:JSON.stringify({After:next,Limit:100}),cache:"no-store",signal:AbortSignal.timeout(35000)});
   if(!res.ok)throw Error("History unavailable ("+res.status+").");
   const data=await res.json();
   if(current!==generation)return;
@@ -68,7 +71,7 @@ async function load(reset){
   el("progress").textContent=loaded+" loaded; "+data.Total+" observed at "+data.ObservedAt+". Pages are live observations; refresh for changes.";
   el("more").hidden=!next;msg("Connected.");
  }catch(e){if(current===generation){clear();msg(e.message);}}
- finally{busy=false;el("more").disabled=false;el("refresh").disabled=!token;if(current!==generation&&token)load(true);}
+ finally{busy=false;el("more").disabled=false;el("refresh").disabled=!connected();if(current!==generation&&connected())load(true);}
 }
 el("connect").onclick=()=>{generation++;token=el("token").value;el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";load(true);};
 el("disconnect").onclick=()=>{generation++;token="";el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";el("refresh").disabled=true;msg("Disconnected.");};
@@ -76,10 +79,10 @@ el("refresh").onclick=()=>load(true);
 el("more").onclick=()=>load(false);
 
 async function resultRequest(route,body){
- return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(35000)});
+ return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:headers(),body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(35000)});
 }
 async function browse(job,container,dir,after){
- if(!token||!container.isConnected)return;
+ if(!connected()||!container.isConnected)return;
  const current=generation,sequence=(browseEpoch.get(container)||0)+1;
  browseEpoch.set(container,sequence);
  container.replaceChildren();
@@ -125,3 +128,5 @@ async function downloadResult(job,file,button,limit){
  }catch(e){if(current===generation)msg(e.message);}
  finally{button.disabled=false;}
 }
+
+if(browser){el("login").remove();load(true);}

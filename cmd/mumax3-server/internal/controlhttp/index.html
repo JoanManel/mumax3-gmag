@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MuMax-server — Compute service</title>
+<!-- GMAG_BROWSER_ACCESS -->
 <style>
 *{box-sizing:border-box}body{font:15px system-ui,sans-serif;max-width:1440px;margin:1.5rem auto;padding:0 1rem;color:#222;background:#fafafa}
 h1{font-size:1.6rem;margin:.5rem 0}h2{font-size:1.1rem;margin:0 0 .7rem}p{margin:.5rem 0;line-height:1.5}
@@ -17,12 +18,12 @@ small,.secondary{color:#555}#message{min-height:1.5em}.token-row{display:flex;al
 </head>
 <body>
 <header><h1>MuMax-server</h1><p id="mode">Not connected — runtime mode unknown</p>
-<div class="token-row"><label>Local administrator token <input id="token" type="password" autocomplete="off"></label><button id="connect">Connect</button><button id="disconnect">Disconnect</button></div>
+<details id="login"><summary>Administrator sign-in</summary><div class="token-row"><label>Administrator credential <input id="token" type="password" autocomplete="off"></label><button id="connect">Connect</button><button id="disconnect">Disconnect</button></div></details>
 <p id="message" role="status"></p></header>
 <main>
 <div class="upper">
 <section class="panel"><h2>Peer nodes</h2><p>Origin connectivity: not measured here.</p><p>GPUadmin master connectivity: not measured here.</p><p class="secondary">This page monitors the local worker. Queue and historical jobs are held by the origin.</p></section>
-<section class="panel"><h2>Compute service</h2><p id="summary">Waiting for authenticated status.</p><div id="actions" hidden></div>
+<section class="panel"><h2>Compute service</h2><p id="summary">Waiting for status.</p><div id="actions" hidden></div>
 <div class="table-wrap"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
 <p><small>Local drain is per GPU, not physical GPU availability or a grouped GPUadmin handover acknowledgement. Utilization, VRAM and temperature are not measured by this interface.</small></p></section>
 <section class="panel full"><h2>Running jobs</h2><div class="table-wrap"><table><thead><tr><th>GPU</th><th>Activity</th><th>Owned job / operation</th></tr></thead><tbody id="running"></tbody></table></div></section>

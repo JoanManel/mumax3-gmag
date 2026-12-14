@@ -105,6 +105,7 @@ func runManagedWorker(settings workerSettings, env []string, origins []protected
 	if e != nil {
 		return e
 	}
+	if settings.TrustedLocalBrowser { if e=control.TrustLocalBrowser();e!=nil{return e} }
 	// The request budget is explicit in the effective configuration. It bounds
 	// HTTP I/O and shutdown of listeners, not the duration of admitted GPU work.
 	server := func(h http.Handler) *http.Server {
