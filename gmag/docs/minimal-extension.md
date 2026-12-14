@@ -20,3 +20,15 @@ conservative and requires compatibility testing against actual upstream job IDs.
 The adapter remains disconnected from startup; no durable recovery or verified
 publication exists in this branch yet. CI runs isolated admission tests on Linux
 and Windows, plus Linux race checks; no executable artifact is produced.
+
+## Compute integration checkpoint
+RunComputeService retains its original path by default. An internal, non-startup
+controlled path uses per-slot loops, the existing peer registry, NewProcess,
+Process.Run, Processes and UpdateJob. It does not implement a second process
+runner or origin scheduler. A grant remains owned after veto; preparation,
+execution notification or publication verification failures retain uncertainty.
+A missing verifier is a hard failure, not a drain certificate. The slot is a
+placeholder for a verified CUDA ordinal; do not activate until verified UUID
+binding and durable uncertainty handling are implemented. The original process
+runner ignores some I/O errors; the next checkpoint must address this before
+any live controlled use. No CLI, API or deployment change.

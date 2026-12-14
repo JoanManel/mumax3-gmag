@@ -41,6 +41,16 @@ func (p *Process) Host() string {
 // The compute service asks storage nodes for a job, runs it,
 // saves results over httpfs and notifies storage when ready.
 func RunComputeService() {
+	runComputeService(nil)
+}
+
+// A non-nil controller is an internal integration seam, not a startup option.
+// The production entry point still selects the unmodified upstream path.
+func runComputeService(control *controlledCompute) {
+	if control != nil {
+		control.run()
+		return
+	}
 
 	if len(GPUs) == 0 {
 		return
