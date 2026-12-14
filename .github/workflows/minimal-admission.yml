@@ -1,0 +1,21 @@
+name: Minimal admission tests
+on:
+  push:
+    branches: ['gmag/minimal-upstream-extension']
+  workflow_dispatch:
+jobs:
+  admission:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.4'
+          cache: false
+      - run: go test ./cmd/mumax3-server/internal/gpucontrol
+      - run: go test cmd/mumax3-server/admission.go cmd/mumax3-server/admission_test.go
+      - if: runner.os == 'Linux'
+        run: go test -race cmd/mumax3-server/admission.go cmd/mumax3-server/admission_test.go

@@ -11,3 +11,12 @@ ambiguous and block retry and drain. No exactly-once claim is made.
 No API or wire contract change; not an operational GPUadmin candidate.
 Next: connect the adapter to compute.go while retaining NewProcess and
 Process.Run, after establishing trustworthy completion and error handling.
+
+## Admission transport checkpoint
+A separate single-request HTTP transport rejects redirects, bounds response size,
+and avoids connection reuse. Responses must identify a .mx3 job on the responding
+peer. Malformed replies are uncertain, never empty grants. This is intentionally
+conservative and requires compatibility testing against actual upstream job IDs.
+The adapter remains disconnected from startup; no durable recovery or verified
+publication exists in this branch yet. CI runs isolated admission tests on Linux
+and Windows, plus Linux race checks; no executable artifact is produced.

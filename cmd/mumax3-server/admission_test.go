@@ -2,6 +2,11 @@ package main
 
 import (
 	"errors"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
@@ -51,4 +56,38 @@ func TestLegacyLostReplyBlocksAdmission(t *testing.T) {
 	if err := m.SetEnabled("test-gpu",false); err != nil { t.Fatal(err) }
 	s := m.Snapshot()[0]
 	if !s.Uncertain || s.Drained() || s.Eligible() { t.Fatalf("unsafe state: %+v",s) }
+}
+
+func TestLegacyMalformedGrant(t *testing.T) {
+	for _, id := range []string{"b/user/job.mx3","a/../job.mx3","a/user/job.mx3\n","a/user/job.txt"} {
+		m := testAdmissionManager(t)
+		_,_,err := claimLegacy(m,"test-gpu",[]string{"a"},func(string)(string,error){return id,nil})
+		if err == nil || !m.Snapshot()[0].Uncertain { t.Fatalf("accepted malformed %q",id) }
+	}
+}
+func TestLegacyHTTPRedirectNotFollowed(t *testing.T) {
+	var calls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){calls.Add(1)}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){http.Redirect(w,r,target.URL,http.StatusFound)}))
+	defer source.Close()
+	_,err := legacyClaimRPC(context.Background(),strings.TrimPrefix(source.URL,"http://"),"node:35360")
+	if err == nil || calls.Load()!=0 { t.Fatalf("redirect followed: %v",err) }
+}
+func TestLegacyConcurrentVeto(t *testing.T) {
+	m := testAdmissionManager(t)
+	entered,release,done := make(chan struct{}),make(chan struct{}),make(chan error,1)
+	go func(){
+		_,_,err := claimLegacy(m,"test-gpu",[]string{"a","b"},func(peer string)(string,error){
+			if peer!="a" { return "",errors.New("unexpected second request") }
+			close(entered); <-release; return "",nil
+		})
+		done<-err
+	}()
+	<-entered
+	if err:=m.SetEnabled("test-gpu",false);err!=nil {t.Fatal(err)}
+	if m.Snapshot()[0].Drained(){t.Fatal("drain during request")}
+	close(release)
+	if err:=<-done;!errors.Is(err,gpucontrol.ErrBlocked){t.Fatal(err)}
+	if !m.Snapshot()[0].Drained(){t.Fatal("expected drain")}
 }
