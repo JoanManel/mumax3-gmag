@@ -8,6 +8,7 @@ import (
  "testing"
  "sync/atomic"
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+ "github.com/mumax/3/cmd/mumax3-server/internal/browseraccess"
 )
 func TestSimulationGUIExactAttemptGateway(t *testing.T){
  var calls atomic.Int32
@@ -59,4 +60,46 @@ func TestSimulationGUIExactAttemptGateway(t *testing.T){
  if calls.Load()!=4{t.Fatal("unexpected backend calls",calls.Load())}
  closeView()
  if views.URL(s)!=""||report(addr)==nil{t.Fatal("closed view reopened")}
+}
+
+func TestRemoteGUIExactOperationAndClient(t *testing.T){
+ backend:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.Header.Get("Authorization")!=""||r.Header.Get("Cookie")!=""{t.Error("credential forwarded")}
+  _,_=io.WriteString(w,"synthetic remote "+r.Method+" "+r.URL.Path)
+ }))
+ defer backend.Close()
+ views:=NewSimulationViews()
+ tok:=gpucontrol.Token{UUID:"GPU-fixture",Sequence:1,OperationID:strings.Repeat("c",32)}
+ report,closeView:=views.open(tok,"user/job.mx3");defer closeView()
+ if e:=report(strings.TrimPrefix(backend.URL,"http://"));e!=nil{t.Fatal(e)}
+ access,e:=browseraccess.New("127.0.0.1/32");if e!=nil{t.Fatal(e)}
+ origin:="https://192.0.2.1:35500"
+ entry:="/gmag-open/"+tok.OperationID
+ handler:=views.remoteHandler(origin,access)
+ call:=func(method,path,peer,requestOrigin,referer string,want int){
+  t.Helper()
+  r:=httptest.NewRequest(method,origin+path,strings.NewReader("fixture"))
+  r.RemoteAddr=peer
+  r.Header.Set("X-Forwarded-For","127.0.0.1")
+  if requestOrigin!=""{r.Header.Set("Origin",requestOrigin)}
+  if referer!=""{r.Header.Set("Referer",referer)}
+  r.Header.Set("Authorization","Bearer fixture")
+  r.Header.Set("Cookie","fixture=private")
+  w:=httptest.NewRecorder();handler.ServeHTTP(w,r)
+  if w.Code!=want{t.Fatal(method,path,w.Code,want,w.Body.String())}
+  if want==200&&!strings.HasPrefix(w.Body.String(),"synthetic remote"){t.Fatal(w.Body.String())}
+ }
+ local:="127.0.0.1:4567"
+ call("GET",entry,"192.0.2.2:4567","","",403)
+ call("GET","/control/v1/status",local,"","",404)
+ call("GET","/coordination/v1/status",local,"","",404)
+ call("GET",entry,local,"","",200)
+ call("PUT",entry,local,origin,"",200)
+ call("PUT",entry,local,"https://evil.example","",403)
+ call("POST",entry,local,"","",403)
+ call("GET","/plot/1",local,"",origin+entry,200)
+ call("GET","/plot/1",local,"",origin+"/gmag-open/"+strings.Repeat("d",32),404)
+ call("GET","/gmag-open/"+strings.Repeat("d",32),local,"","",404)
+ closeView()
+ call("GET",entry,local,"","",404)
 }

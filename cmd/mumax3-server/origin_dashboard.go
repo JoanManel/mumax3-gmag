@@ -29,6 +29,7 @@ type historyRow struct{
  InputPresent,OutputPresent bool
  ExitStatus int
  DurationNS string
+ SimulationGUI string `json:",omitempty"`
 }
 type historyPage struct{
  Protocol,ObservedAt,Next string
@@ -137,5 +138,7 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
  ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
  rows,e:=collectHistory(ctx,p.files.InputRoot,p.ledger)
  if e!=nil{http.Error(w,"history unavailable or observation limit exceeded",503);return}
- sendOrigin(w,makeHistoryPage(rows,in))
+ page:=makeHistoryPage(rows,in)
+ if e=p.addSimulationGUILinks(&page);e!=nil{http.Error(w,"GUI link observation unavailable",503);return}
+ sendOrigin(w,page)
 }

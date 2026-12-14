@@ -43,6 +43,7 @@ var originFields = map[string]originField{
 	"IOTimeout": {"protected-origin-io-timeout", "duration", true},
  "BulkTimeout": {"protected-origin-bulk-timeout", "duration", true},
  "TrustedDashboardClients": {"trusted-dashboard-clients", "string", true},
+ "SimulationGUIWorkers": {"simulation-gui-workers", "string", true},
 }
 
 func absoluteOrCommand(path string) bool {

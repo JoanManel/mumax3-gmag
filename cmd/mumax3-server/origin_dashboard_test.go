@@ -87,3 +87,24 @@ func TestTrustedDashboardDoesNotConferOriginAuthority(t *testing.T){
   call("POST",route,cap,"",local,origin,401)
  }
 }
+
+func TestSimulationGUILinksUseOnlyMappedActiveGrant(t *testing.T){
+ root:=t.TempDir()
+ l,e:=origingrant.Initialize(filepath.Join(t.TempDir(),"origin.db"),root);if e!=nil{t.Fatal(e)}
+ defer l.Close()
+ workers:=map[string]string{"fixture":"credential"}
+ for _,invalid:=range []string{"unknown=192.0.2.1:35500","fixture=localhost:35500","fixture=0.0.0.0:35500","fixture=192.0.2.1:0","fixture=192.0.2.1:35500,fixture=192.0.2.2:35500","fixture=127.0.0.1:12345"}{
+  if _,e:=parseGUIWorkers(invalid,workers,"127.0.0.1:12345");e==nil{t.Fatal("accepted",invalid)}
+ }
+ routes,e:=parseGUIWorkers("fixture=192.0.2.1:35500",workers,"127.0.0.1:12345");if e!=nil{t.Fatal(e)}
+ op:=strings.Repeat("3",32)
+ req:=origingrant.Request{OriginID:l.ID(),OperationID:op,Worker:"fixture",GPU:fixtureGPU}
+ if _,e=l.Decide(req,"user/job.mx3");e!=nil{t.Fatal(e)}
+ p:=&protectedOrigin{ledger:l,guiWorkers:routes}
+ page:=historyPage{Jobs:[]historyRow{{Job:"user/job.mx3",State:"active"},{Job:"user/other.mx3",State:"queued_candidate"}}}
+ if e=p.addSimulationGUILinks(&page);e!=nil{t.Fatal(e)}
+ if page.Jobs[0].SimulationGUI!="https://192.0.2.1:35500/gmag-open/"+op||page.Jobs[1].SimulationGUI!=""{t.Fatal(page)}
+ if _,e=l.MarkUncertain(req,"user/job.mx3","synthetic");e!=nil{t.Fatal(e)}
+ page.Jobs[0].SimulationGUI=""
+ if e=p.addSimulationGUILinks(&page);e!=nil||page.Jobs[0].SimulationGUI!=""{t.Fatal("stale active grant exposed",page,e)}
+}

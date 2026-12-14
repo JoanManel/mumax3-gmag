@@ -4,6 +4,9 @@ import (
  "bytes"
  "encoding/json"
  "io"
+ "net"
+ "github.com/mumax/3/cmd/mumax3-server/internal/peertransport"
+ "github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
  "net/http"
  "os"
  "os/exec"
@@ -22,8 +25,16 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  private:=t.TempDir()
  barrier:=t.TempDir()
  addr:="127.0.0.1:"+freePort(t)
+ remoteAddr:="127.0.0.1:"+freePort(t)
+ for remoteAddr==addr{remoteAddr="127.0.0.1:"+freePort(t)}
+ remoteCA,remoteCert,remoteKey:=testCertificates(t,net.ParseIP("127.0.0.1"))
+ trust,e:=peertransport.ReadCA(remoteCA);if e!=nil{t.Fatal(e)}
+ _,remoteTransport,e:=peertransport.New(remoteAddr,trust);if e!=nil{t.Fatal(e)}
+ defer remoteTransport.CloseIdleConnections()
+ remoteClient:=peertransport.Client(remoteTransport,5*time.Second)
  settings:=workerSettings{
   Mode:"standalone",SimulationGUI:true,
+  SimulationGUIRemote:&protectedworker.RemoteGUIConfig{Listen:remoteAddr,Clients:"127.0.0.1/32",Certificate:remoteCert,Key:remoteKey},
   Database:filepath.Join(private,"worker.sqlite3"),NvidiaSMI:mock,Executable:mock,WorkDir:t.TempDir(),SpoolDir:t.TempDir(),CgroupRoot:os.Getenv("GMAG_CGROUP_TEST_ROOT"),
   Listen:addr,AdminToken:strings.Repeat("e",64),UUIDs:[]string{fixtureGPU},
   Origins:[]configuredOrigin{{Address:origin,OriginID:id,Worker:"worker-a",Credential:testWorker}},
@@ -84,18 +95,30 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  guiBody,e:=io.ReadAll(response.Body);_ = response.Body.Close()
  if e!=nil||response.StatusCode!=200||string(guiBody)!="SYNTHETIC TEST GUI GET"{t.Fatal(response.StatusCode,string(guiBody),e)}
  firstOp:=v.GPUs[0].Token.OperationID
+ remoteLink:="https://"+remoteAddr+"/gmag-open/"+firstOp
+ remoteCheck:=func(address string,want int){
+  t.Helper()
+  resp,e:=remoteClient.Get(address);if e!=nil{t.Fatal(e)}
+  b,e:=io.ReadAll(resp.Body);_ = resp.Body.Close()
+  if e!=nil||resp.StatusCode!=want||want==200&&string(b)!="SYNTHETIC TEST GUI GET"{t.Fatal(address,resp.StatusCode,string(b),e)}
+ }
+ remoteCheck(remoteLink,200)
+ remoteCheck("https://"+remoteAddr+"/control/v1/status",404)
+ remoteCheck("https://"+remoteAddr+"/coordination/v1/status",404)
  if firstOp==""{t.Fatal("missing operation")}
  if _,e=os.Stat(filepath.Join(settings.SpoolDir,firstOp+".containment-start.json"));e!=nil{t.Fatal(e)}
  if _,e=os.Stat(filepath.Join(settings.SpoolDir,firstOp+".containment-empty.json"));!os.IsNotExist(e){t.Fatal("premature empty record",e)}
  disable:=false
  code,v,e=call("POST","/control/v1/permission",settings.AdminToken,controlhttp.Command{Session:v.Session,Revision:v.Revision,UUID:fixtureGPU,Enabled:&disable})
  if e!=nil||code!=200||v.GPUs[0].Drained||v.GPUs[0].Enabled||v.GPUs[0].SimulationGUI!=firstGUI{t.Fatal(code,v,e)}
+ remoteCheck(remoteLink,200)
  if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
  eventually(t,"automatic worker publication and drain",15*time.Second,func()bool{
   code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
   return e==nil&&code==200&&r.GPUs[0].Drained
  })
  verifyHostedContainmentRecords(t,settings.SpoolDir,firstOp,false)
+ remoteCheck(remoteLink,404)
  if _,e=os.Stat(filepath.Join(root,"user","nested","j.out","gui"));!os.IsNotExist(e){t.Fatal("ephemeral GUI metadata published",e)}
  if response,e=hostedHTTP.Get(firstGUI);e==nil{response.Body.Close();t.Fatal("finished GUI still listening")}
  data,e:=os.ReadFile(filepath.Join(root,"user","nested","j.out","mock-result.txt"))

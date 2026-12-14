@@ -40,6 +40,16 @@ function append(job){
  }
  const tr=document.createElement("tr");
  for(const value of [job.Job,job.State,job.InputPresent?"Present":"Not observed",job.OutputPresent?"Present":"Not observed",job.DurationNS])cell(tr,"td",value);
+ if(job.State==="active"&&typeof job.SimulationGUI==="string"){
+  try{
+   const url=new URL(job.SimulationGUI);
+   if(url.protocol==="https:"&&!url.username&&!url.password&&!url.search&&!url.hash&&/^\/gmag-open\/[0-9a-f]{32}$/.test(url.pathname)){
+    const a=document.createElement("a");
+    a.textContent="Open simulation GUI (if ready)";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
+    tr.children[1].append(document.createElement("br"),a);
+   }
+  }catch{}
+ }
  g.body.append(tr);loaded++;
  const item={job,row:tr,panel:null};g.jobs.push(item);
  if(job.OutputPresent&&["completed","failed","output_unverified"].includes(job.State)){

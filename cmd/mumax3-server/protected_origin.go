@@ -31,6 +31,7 @@ import (
 )
 
 var (
+	simulationGUIWorkers = flag.String("simulation-gui-workers","","Explicit comma-separated worker=IP:port TLS GUI endpoint mapping")
 	trustedDashboardClients = flag.String("trusted-dashboard-clients","","Explicit comma-separated client CIDRs for ordinary read-only browser access")
 	protectedCert = flag.String("protected-origin-cert","","External TLS certificate chain PEM")
 	protectedKey = flag.String("protected-origin-key","","External TLS private key PEM")
@@ -62,6 +63,7 @@ type protectedOrigin struct {
  historyObservation sync.Mutex
  resultObservation sync.Mutex
  dashboardAccess *browseraccess.Access
+ guiWorkers map[string]string
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -316,10 +318,18 @@ func runProtected(root string)error{
  }
  if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
  dashboardAccess,e:=browseraccess.New(*trustedDashboardClients);if e!=nil{return e}
+ // Validate mapping against configured worker credentials before touching DB.
+ var guiWorkers map[string]string
+ if *simulationGUIWorkers!=""{
+  creds,ce:=readCredentials(root,*protectedCredentials);if ce!=nil{return ce}
+  guiWorkers,e=parseGUIWorkers(*simulationGUIWorkers,creds.Workers,thisAddr);if e!=nil{return e}
+ }
  p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
  defer p.ledger.Close()
  p.bulkTimeout=*protectedBulkTimeout
  p.dashboardAccess=dashboardAccess
+ p.guiWorkers=guiWorkers
+ for worker:=range guiWorkers{if p.creds.Workers[worker]==""{return errors.New("GUI worker mapping changed during startup")}}
  server:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:*protectedIOTimeout,WriteTimeout:*protectedIOTimeout,IdleTimeout:30*time.Second,TLSConfig:tlsConfig,TLSNextProto:map[string]func(*http.Server,*tls.Conn,http.Handler){}}
  fmt.Println("protected origin listening",thisAddr,"TLS",tlsEnabled)
  if tlsEnabled{return server.ListenAndServeTLS("","")}
