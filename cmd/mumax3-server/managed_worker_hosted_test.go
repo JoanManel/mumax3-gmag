@@ -81,12 +81,12 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := []string{"GMAG_MOCK_UUIDS="+fixtureGPU, "CUDA_VISIBLE_DEVICES="+fixtureGPU, "GMAG_MOCK_CONTROL_DIR="+barrier}
+	env := []string{"GMAG_MOCK_UUIDS="+fixtureGPU, "CUDA_VISIBLE_DEVICES="+fixtureGPU, "GMAG_MOCK_CONTROL_DIR="+barrier,"GMAG_MOCK_PARTIAL_OUTPUT=1"}
 	if runtime.GOOS == "windows" {
 		env = append(env, "SystemRoot="+os.Getenv("SystemRoot"))
 	}
 	settings := workerSettings{
-		Mode: "managed", SimulationGUI:true,
+		Mode: "managed", SimulationGUI:true,SimulationKill:true,
   SimulationGUIRemote:&protectedworker.RemoteGUIConfig{Listen:remoteAddr,Clients:"127.0.0.1/32",Certificate:remoteCert,Key:remoteKey},
   Database: filepath.Join(db, "worker.sqlite3"), NvidiaSMI: mock, Executable: mock,
 		WorkDir: t.TempDir(), SpoolDir: t.TempDir(), CgroupRoot: os.Getenv("GMAG_CGROUP_TEST_ROOT"),
@@ -222,5 +222,52 @@ func testManagedWorkerService(t *testing.T, root, origin, id, server, mock, caFi
 		code,s,e:=call(coord,"GET",prefix+"status",coordToken,nil)
 		return e==nil&&code==200&&profile(s)["logical_drained"]==true
 	})
+ // A third job is interrupted explicitly while the GPU has an external
+ // deny. The abort publication may discharge only the accepted token.
+ for _,name:=range []string{"started","release"}{
+  if e=os.Remove(filepath.Join(barrier,name));e!=nil{t.Fatal(e)}
+ }
+ writeJob(t,root,"o.mx3")
+ writeJob(t,root,"p.mx3")
+ post("grant","77777777-8888-9999-aaaa-bbbbbbbbbbbb","4")
+ var abortOp string
+ eventually(t,"managed third abort ready",10*time.Second,func()bool{
+  code,v,e:=call(admin,"GET","/control/v1/status",settings.AdminToken,nil)
+  if e!=nil||code!=200{return false}
+  g:=v["GPUs"].([]any)[0].(map[string]any)
+  if g["SimulationKill"]==nil{return false}
+  abortOp,_=g["Token"].(map[string]any)["OperationID"].(string)
+  _,e=os.Stat(filepath.Join(barrier,"started"))
+  return e==nil&&abortOp!=""
+ })
+ post("deny","88888888-9999-aaaa-bbbb-cccccccccccc","5")
+ checkLocal(false,false)
+ killOrigin:="https://"+remoteAddr
+ killLink:=killOrigin+"/gmag-kill/"+abortOp
+ req,e:=http.NewRequest("POST",killLink,strings.NewReader("confirm=kill"));if e!=nil{t.Fatal(e)}
+ req.Header.Set("Content-Type","application/x-www-form-urlencoded");req.Header.Set("Origin",killOrigin)
+ response,e:=remoteClient.Do(req);if e!=nil{t.Fatal(e)}
+ response.Body.Close()
+ if response.StatusCode!=202{t.Fatal(response.StatusCode)}
+ eventually(t,"managed abort partial publication and denied drain",15*time.Second,func()bool{
+  code,s,e:=call(coord,"GET",prefix+"status",coordToken,nil)
+  return e==nil&&code==200&&profile(s)["logical_drained"]==true
+ })
+ checkLocal(false,true)
+ verifyHostedAbortPublication(t,settings.SpoolDir,abortOp,filepath.Join(root,"user","nested","o.out"))
+ time.Sleep(1200*time.Millisecond)
+ if _,e=os.Stat(filepath.Join(root,"user","nested","p.out"));!os.IsNotExist(e){t.Fatal("abort bypassed deny",e)}
+ if e=os.Remove(filepath.Join(barrier,"started"));e!=nil{t.Fatal(e)}
+ post("grant","99999999-aaaa-bbbb-cccc-dddddddddddd","6")
+ eventually(t,"managed next job after abort and grant",10*time.Second,func()bool{_,e:=os.Stat(filepath.Join(barrier,"started"));return e==nil})
+ if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
+ eventually(t,"managed post-abort next publication",15*time.Second,func()bool{
+  _,e:=os.Stat(filepath.Join(root,"user","nested","p.out","mock-result.txt"));return e==nil
+ })
+ post("deny","aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","7")
+ eventually(t,"managed final post-abort drain",10*time.Second,func()bool{
+  code,s,e:=call(coord,"GET",prefix+"status",coordToken,nil)
+  return e==nil&&code==200&&profile(s)["logical_drained"]==true
+ })
 	t.Log("actual managed worker: grant, running deny, protected publication, drain, regrant and second publication; manual routes rejected")
 }

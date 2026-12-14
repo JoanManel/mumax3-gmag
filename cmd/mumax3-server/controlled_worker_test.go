@@ -17,6 +17,7 @@ import (
 
  "github.com/mumax/3/cmd/mumax3-server/internal/controlhttp"
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+ "github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
 )
 
 func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,caFiles ...string){
@@ -52,7 +53,7 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  logfile:=filepath.Join(private,"service.log")
  f,e:=os.Create(logfile);if e!=nil{t.Fatal(e)}
  cmd:=exec.Command(server,"-worker-config",cfg)
- cmd.Env=append(hostedEnv(fixtureGPU,barrier),"GMAG_MOCK_FORBID_PROBE=1")
+ cmd.Env=append(hostedEnv(fixtureGPU,barrier),"GMAG_MOCK_FORBID_PROBE=1","GMAG_MOCK_PARTIAL_OUTPUT=1")
  cmd.Stdout=f;cmd.Stderr=f
  if e=cmd.Start();e!=nil{_ = f.Close();t.Fatal(e)}
  _ = f.Close()
@@ -188,21 +189,36 @@ func testControlledWorkerService(t *testing.T,root,origin,id,server,mock string,
  postKill(killOrigin,"confirm=no",400)
  if _,e=os.Stat(filepath.Join(settings.SpoolDir,killedOp+".abort-intent.json"));!os.IsNotExist(e){t.Fatal("rejected action persisted",e)}
  postKill(killOrigin,"confirm=kill",202)
- eventually(t,"explicit termination retains uncertain token",15*time.Second,func()bool{
+ eventually(t,"explicit termination publishes partial results and releases token",15*time.Second,func()bool{
   code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
   v=r
-  return e==nil&&code==200&&len(r.GPUs)==1&&r.GPUs[0].Uncertain
+  return e==nil&&code==200&&len(r.GPUs)==1&&r.GPUs[0].Eligible&&r.GPUs[0].Token==(gpucontrol.Token{})
  })
  g:=v.GPUs[0]
- if g.Token.OperationID!=killedOp||g.Eligible||g.Drained||!g.Enabled||g.SimulationKill!=""{t.Fatal(g)}
+ if g.Uncertain||!g.Enabled||g.SimulationKill!=""{t.Fatal(g)}
  remoteCheck(killLink,404)
- for _,suffix:=range []string{".receipt.json",".containment-empty.json"}{
+ for _,suffix:=range []string{".report.json",".containment-empty.json"}{
   if _,e=os.Stat(filepath.Join(settings.SpoolDir,killedOp+suffix));!os.IsNotExist(e){t.Fatal("abort fabricated normal evidence",suffix,e)}
  }
  var observation struct{Observation struct{Requested,Issued,TreeEmpty bool}}
  b,e:=os.ReadFile(filepath.Join(settings.SpoolDir,killedOp+".abort-observation.json"));if e!=nil{t.Fatal(e)}
  if e=json.Unmarshal(b,&observation);e!=nil||!observation.Observation.Requested||!observation.Observation.Issued||!observation.Observation.TreeEmpty{t.Fatal(string(b),e)}
- if _,e=os.Stat(filepath.Join(root,"user","nested","z.out"));!os.IsNotExist(e){t.Fatal("abort fabricated publication",e)}
+ verifyHostedAbortPublication(t,settings.SpoolDir,killedOp,filepath.Join(root,"user","nested","z.out"))
+ // Reuse the still-enabled GPU for a new job, without granting again.
+ if e=os.Remove(filepath.Join(barrier,"started"));e!=nil{t.Fatal(e)}
+ writeJob(t,root,"zz.mx3")
+ eventually(t,"standalone next job after explicit interruption",10*time.Second,func()bool{
+  code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
+  v=r
+  if e!=nil||code!=200||r.GPUs[0].Activity!=gpucontrol.Running||r.GPUs[0].Token.OperationID==killedOp{return false}
+  _,e=os.Stat(filepath.Join(barrier,"started"));return e==nil
+ })
+ if e=os.WriteFile(filepath.Join(barrier,"release"),nil,0600);e!=nil{t.Fatal(e)}
+ eventually(t,"standalone post-abort job published",15*time.Second,func()bool{
+  code,r,e:=call("GET","/control/v1/status",settings.AdminToken,nil)
+  if e!=nil||code!=200||!r.GPUs[0].Eligible{return false}
+  _,e=os.Stat(filepath.Join(root,"user","nested","zz.out","mock-result.txt"));return e==nil
+ })
  t.Log("actual controlled worker service: explicit initialization, disabled startup without probe, API admission, contained simulation, per-GPU disable, verified publication, drain and re-enable verified")
 }
 
@@ -218,4 +234,17 @@ func verifyHostedContainmentRecords(t *testing.T,spool,op string,managed bool){
  if string(a)!=string(z)||end.Version!=1||start["StoreID"]==""||start["Token"].(map[string]any)["OperationID"]!=op||
   (start["CheckpointID"]!="")!=managed||end.Terminal["LogSHA256"]==""{t.Fatal("invalid containment evidence")}
  t.Log("actual contained worker persisted matching pre-gate and terminal evidence")
+}
+
+func verifyHostedAbortPublication(t *testing.T,spool,op,out string){
+ t.Helper()
+ var rec origingrant.Record
+ raw,e:=os.ReadFile(filepath.Join(spool,op+".receipt.json"));if e!=nil{t.Fatal(e)}
+ if e=json.Unmarshal(raw,&rec);e!=nil||rec.Request.OperationID!=op||rec.State!=origingrant.Completed||rec.ExitStatus!=1||rec.Terminal.Disposition!=origingrant.OperatorAbort||rec.Terminal.ExitCode!=-1||!rec.Terminal.Valid(1){t.Fatal(rec,e)}
+ var terminal struct{Terminal origingrant.TerminalEvidence}
+ b,e:=os.ReadFile(filepath.Join(spool,op+".abort-terminal.json"));if e!=nil{t.Fatal(e)}
+ if e=json.Unmarshal(b,&terminal);e!=nil||terminal.Terminal!=rec.Terminal{t.Fatal(terminal,e)}
+ b,e=os.ReadFile(filepath.Join(out,"mock-partial.txt"));if e!=nil||string(b)!="SYNTHETIC PARTIAL OUTPUT\n"{t.Fatal(string(b),e)}
+ if _,e=os.Stat(filepath.Join(out,"mock-result.txt"));!os.IsNotExist(e){t.Fatal("fabricated successful result",e)}
+ b,e=os.ReadFile(filepath.Join(out,".gmag-publication.json"));if e!=nil||!strings.Contains(string(b),`"Disposition":"operator_abort"`){t.Fatal(string(b),e)}
 }

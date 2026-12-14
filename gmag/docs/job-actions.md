@@ -72,25 +72,53 @@ for an empty contained tree and successful authority close. Persist a
 separate abort observation with requested/issued/tree-empty facts.
 No normal child exit code, completion receipt or publication is invented.
 The ordinary recovery path does not accept abort evidence as a normal
-terminal receipt. The GPU token is deliberately retained uncertain and
-cannot admit another job. The origin may still show an active retained
-grant; the stale GUI/Kill URL will fail. This is a conservative interim
-state, NOT finished operational Kill parity. A separate verified abort
-finalization/reconciliation block is required before routine use can
-resume scheduling. Keep the feature off outside isolated tests until then.
+terminal receipt. The same live worker can finalize a verified operator
+abort after native termination succeeds, the exact held tree is empty and
+closed, file proxy handlers have joined, heartbeat and file transport
+remain clean, and log bytes are flushed. A separate abort-terminal report
+binds the containment identity and observed gate-to-empty interval to the
+log digest. The authenticated worker-only seal-abort route records an
+explicit operator_abort disposition with no native exit code (ExitCode=-1).
+The origin verifies the log, frozen inputs and staged tree, then uses the
+existing no-replace publication and exact receipt. The worker persists
+that receipt before releasing its accepted token. Original native and
+external GPU permissions remain unchanged. The next job can run only if
+those permissions still allow admission. A denied GPU remains denied.
+Published partial files may be scientifically incomplete; history labels
+them Interrupted and the result browser identifies partial output.
+Any failed or ambiguous step retains uncertainty. Existing normal replay
+and reconciliation intentionally do not authorize release from an abort
+receipt; crash/lost-response abort recovery remains a separate task.
 A lost HTTP response requires inspecting worker status, not repeating Kill.
 A failed native termination may leave the job running until it exits.
-The partial output remains in private staging; no ordinary result removal.
+If finalization fails, partial output remains retained in staging or an
+unconfirmed publication; no ordinary result removal.
 The enabled kill policy is part of the managed effective fingerprint; use
 new enrollment, never change an existing authority. No coordination wire
 changes; ordinary deny and shutdown never invoke termination.
 
 ## Not implemented yet
 
-Verified aborted-attempt publication and release, same-path destructive
-requeue, rm and automatic watchdog requeue remain unavailable. Result retirement must preserve
+Abort crash/lost-response reconciliation, same-path destructive requeue,
+rm and automatic watchdog requeue remain unavailable. Result retirement must preserve
 the canonical publication while workers may still reconcile a lost
 receipt; moving/deleting it would invalidate their verification path.
 No automatic retry of uncertain operations. The existing engine GUI
 remains available as configured, with its native interactive behavior.
 No physical or production changes.
+
+## Storage and compatibility
+
+The existing origin SQLite v4 schema is not migrated. A storage-only
+terminal_exit_code discriminant 4294967296 (outside unsigned 32-bit native
+exit codes) encodes the explicit abort disposition. The current reader
+maps it to Disposition=operator_abort and ExitCode=-1; ordinary seal rejects
+that disposition and native codes outside the normal range. Normal wire
+receipts retain their prior byte format (optional disposition omitted).
+Do not downgrade an origin containing abort records to a previous binary:
+old versions do not understand this storage discriminant or abort receipts.
+Use matching new origin and worker builds and separate candidate roots;
+no automatic production migration. The existing external GPUadmin control
+wire and GPUadmin physical-release verification are unchanged. The elapsed
+abort duration measures the contained launch gate-to-empty interval, not
+an invented simulator child exit duration.

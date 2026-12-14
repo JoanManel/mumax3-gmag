@@ -2,6 +2,7 @@ package origingrant
 
 import (
 	"bufio"
+ "context"
 	"errors"
 	"fmt"
 	"os"
@@ -209,4 +210,29 @@ func TestSealPersistenceFailure(t *testing.T){
 	l,e=Open(db,root);check(t,e);defer l.Close()
 	r,found,e:=l.Lookup(req);check(t,e)
 	if !found||r.State!=Uncertain||r.Manifest.SHA256!=""{t.Fatal(r)}
+}
+
+func TestOperatorAbortDistinctDurableDisposition(t *testing.T){
+ l,db,root:=fixture(t)
+ req:=request(l,71)
+ job:="user/interrupted.mx3"
+ _,e:=l.Decide(req,job);check(t,e)
+ _,e=l.Heartbeat(req);check(t,e)
+ ev:=testEvidence(1)
+ ev.ExitCode=-1;ev.Disposition=OperatorAbort
+ if !ev.Valid(1)||ev.Valid(0){t.Fatal(ev)}
+ manifest:=Manifest{SHA256:strings.Repeat("b",64)}
+ _,e=l.Seal(req,job,1,manifest,ev);expect(t,e,ErrState)
+ _,e=l.SealAbort(req,job,manifest,testEvidence(1));expect(t,e,ErrState)
+ r,e:=l.SealAbort(req,job,manifest,ev);check(t,e)
+ if r.State!=Sealed||r.Terminal!=ev{t.Fatal(r)}
+ r,e=l.BeginPublication(req,job,manifest);check(t,e)
+ r,e=l.FinishPublication(req,job,manifest);check(t,e)
+ check(t,l.Close())
+ l,e=Open(db,root);check(t,e);defer l.Close()
+ again,found,e:=l.Lookup(req);check(t,e)
+ if !found||again!=r||again.Terminal.ExitCode!=-1||again.Terminal.Disposition!=OperatorAbort{t.Fatal(again)}
+ rows,e:=l.History(context.Background(),10);check(t,e)
+ if len(rows)!=1||!rows[0].Interrupted||rows[0].State!=Completed||rows[0].ExitStatus!=1{t.Fatal(rows)}
+ _,e=l.Decide(request(l,72),job);expect(t,e,ErrReserved)
 }

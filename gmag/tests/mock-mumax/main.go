@@ -155,6 +155,11 @@ func run(args []string, getenv func(string) (string, bool), stdout, stderr io.Wr
   report.Path=strings.TrimSuffix(u.Path,".mx3")+".out/gui";report.RawPath=""
   if e=httpfs.Put(report.String(),[]byte(l.Addr().String()));e!=nil{return fail(e)}
  }
+ if partial,_:=getenv("GMAG_MOCK_PARTIAL_OUTPUT");partial=="1"{
+  partialURL:=*u
+  partialURL.Path=strings.TrimSuffix(u.Path,".mx3")+".out/mock-partial.txt";partialURL.RawPath=""
+  if e:=httpfs.Put(partialURL.String(),[]byte("SYNTHETIC PARTIAL OUTPUT\n"));e!=nil{return fail(e)}
+ }
 	dir, _ := getenv("GMAG_MOCK_CONTROL_DIR")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
