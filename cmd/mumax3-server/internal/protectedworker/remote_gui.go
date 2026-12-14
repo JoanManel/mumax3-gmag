@@ -106,13 +106,15 @@ func(v *SimulationViews) remoteHandler(origin string,access *browseraccess.Acces
    http.Error(w,"trusted TLS simulation GUI client required",403);return
   }
   entry:=r.URL.Path
-  if !strings.HasPrefix(entry,"/gmag-open/"){
+  kill:=strings.HasPrefix(entry,"/gmag-kill/")
+  if !kill&&!strings.HasPrefix(entry,"/gmag-open/"){
    if r.Method!="GET"||!(strings.HasPrefix(entry,"/plot/")||strings.HasPrefix(entry,"/render/"))||!strings.HasPrefix(r.Referer(),origin+"/gmag-open/"){
     http.NotFound(w,r);return
    }
    entry=strings.TrimPrefix(r.Referer(),origin)
   }
   op:=strings.TrimPrefix(entry,"/gmag-open/")
+  if kill{op=strings.TrimPrefix(entry,"/gmag-kill/")}
   if !validHex(op,16){http.NotFound(w,r);return}
   v.mu.Lock()
   var selected *simulationView
@@ -124,6 +126,7 @@ func(v *SimulationViews) remoteHandler(origin string,access *browseraccess.Acces
   }
   v.mu.Unlock()
   if selected==nil{http.NotFound(w,r);return}
+  if kill{selected.serveKill(w,r,origin);return}
   selected.serve(w,r,origin,entry)
  })
 }

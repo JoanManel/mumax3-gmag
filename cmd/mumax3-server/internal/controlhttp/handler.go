@@ -32,6 +32,7 @@ type Device struct {
  ExternalAllowed *bool `json:",omitempty"`
  LocalDrained bool
  SimulationGUI string `json:",omitempty"`
+ SimulationKill string `json:",omitempty"`
 }
 type View struct {
  Session string
@@ -91,6 +92,7 @@ func(h *Handler) view()View{
   d:=Device{DurableStatus:s,Eligible:s.Eligible()&&!h.stopping,Drained:s.Drained(),LocalDrained:s.LocalDrainObserved()}
   if allowed,managed:=s.ExternalPermission();managed{d.ExternalAllowed=&allowed}
   d.SimulationGUI=h.simulations.URL(s)
+  d.SimulationKill=h.simulations.KillURL(s)
   v.GPUs=append(v.GPUs,d)
  }
  return v

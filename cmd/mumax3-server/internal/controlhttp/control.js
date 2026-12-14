@@ -52,6 +52,12 @@ function render(){
      a.textContent="Open simulation GUI";a.href=g.SimulationGUI;a.target="_blank";a.rel="noopener noreferrer";gui.append(a);
     }
    }
+   if(g.Activity==="running"&&!g.Uncertain&&g.Healthy&&typeof g.SimulationKill==="string"){
+    const match=/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/gmag-kill\/([0-9a-f]{32})$/.exec(g.SimulationKill);
+    if(match&&g.Token&&match[1]===g.Token.OperationID){
+     const a=document.createElement("a");a.textContent="Kill…";a.href=g.SimulationKill;a.target="_blank";a.rel="noopener noreferrer";gui.append(document.createElement("br"),a);
+    }
+   }
    el("running").append(running);
   }
  }

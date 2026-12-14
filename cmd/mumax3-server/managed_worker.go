@@ -23,7 +23,7 @@ import (
 // policy is explicitly enrolled; there is no migration or implicit initialization.
 func runManagedWorker(settings workerSettings, env []string, origins []protectedworker.Config, probe, request, heartbeat, poll time.Duration) (err error) {
 	options := *settings.Coordination
-	w := gpucontrol.EffectiveWorker{Database: settings.Database, NvidiaSMI: settings.NvidiaSMI, Executable: settings.Executable, WorkDir: settings.WorkDir, SpoolDir: settings.SpoolDir, Cache: settings.Cache, CgroupRoot: settings.CgroupRoot, AdminListen: settings.Listen, AdminToken: settings.AdminToken, UUIDs: settings.UUIDs, Environment: env, ProbeTimeout: probe, RequestTimeout: request, BulkTimeout: origins[0].BulkTimeout, SimulationGUI: settings.SimulationGUI, SimulationGUIRemote: settings.remoteGUIFingerprint, HeartbeatInterval: heartbeat, PollInterval: poll}
+	w := gpucontrol.EffectiveWorker{Database: settings.Database, NvidiaSMI: settings.NvidiaSMI, Executable: settings.Executable, WorkDir: settings.WorkDir, SpoolDir: settings.SpoolDir, Cache: settings.Cache, CgroupRoot: settings.CgroupRoot, AdminListen: settings.Listen, AdminToken: settings.AdminToken, UUIDs: settings.UUIDs, Environment: env, ProbeTimeout: probe, RequestTimeout: request, BulkTimeout: origins[0].BulkTimeout, SimulationGUI: settings.SimulationGUI, SimulationKill: settings.SimulationKill, SimulationGUIRemote: settings.remoteGUIFingerprint, HeartbeatInterval: heartbeat, PollInterval: poll}
 	for _, o := range origins {
 		w.Origins = append(w.Origins, gpucontrol.EffectiveOrigin{Address: o.Origin, OriginID: o.OriginID, Worker: o.Worker, Credential: o.Credential, CA: o.CAPEM})
 	}

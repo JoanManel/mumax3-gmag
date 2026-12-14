@@ -35,6 +35,7 @@ type Config struct {
 	ParentEnv []string
 	Contain bool
  GUIViews *SimulationViews
+ OperatorKill bool
 	CgroupRoot string
 	RequestTimeout, HeartbeatInterval time.Duration
  BulkTimeout time.Duration // zero inherits RequestTimeout
@@ -74,6 +75,8 @@ func(c Config) bulkTimeout()time.Duration{
 }
 
 func CheckConfig(cfg Config)error{
+ if cfg.OperatorKill&&(!cfg.Contain||cfg.GUIViews==nil){return errors.New("operator kill requires contained simulation GUI")}
+
  if cfg.Contain&&((cfg.GUI!=""&&cfg.GUI!=simprocess.LoopbackGUI)||(cfg.GUI==simprocess.LoopbackGUI)!=(cfg.GUIViews!=nil)){return errors.New("invalid contained simulation GUI policy")}
 	if _,tr,e:=peertransport.New(cfg.Origin,cfg.CAPEM);e!=nil{return e}else{tr.CloseIdleConnections()}
 	if !validHex(cfg.OriginID,16)||!validHex(cfg.Credential,32)||cfg.Worker==""||
@@ -190,10 +193,14 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 		return result,errors.Join(errors.New("invalid protected grant disposition"),m.ResolveClaim(token,gpucontrol.Ambiguous,""))
 	}
 	if err=m.ResolveClaim(token,gpucontrol.Granted,grant.Job);err!=nil{return result,err}
+ var abort *simprocess.AbortControl
+ if cfg.OperatorKill{abort=&simprocess.AbortControl{}}
 	defer func(){
 		if err!=nil{
 			// Do not persist arbitrary HTTP response bodies or credentials.
-			err=errors.Join(err,m.MarkUncertain(token,"protected worker attempt incomplete"))
+			diagnostic:="protected worker attempt incomplete"
+            if abort.Observe().Requested{diagnostic="operator abort: retained operation requires reconciliation"}
+			err=errors.Join(err,m.MarkUncertain(token,diagnostic))
 		}
 	}()
 	if err=m.Start(token);err!=nil{return result,err}
@@ -207,6 +214,7 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
  if cfg.GUIViews!=nil{
   reportGUI,closeGUI=cfg.GUIViews.open(token,grant.Job)
   defer closeGUI()
+  cfg.GUIViews.setAbort(token,abort)
  }
 	proxy,err:=attemptfs.Start(context.Background(),attemptfs.Config{
 		Origin:cfg.Origin,OriginID:cfg.OriginID,OperationID:token.OperationID,GPU:b.UUID,
@@ -244,14 +252,22 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	}()
 	var containment *containmentIntent
  if cfg.Contain{
-  result.Child,err=simprocess.RunContainedWithEvidenceAndExit(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f,func(native simprocess.ContainmentIdentity)error{
+  beforeGate:=func(native simprocess.ContainmentIdentity)error{
    snapshot:=m.ObserveRecovery()
    intent,e:=newContainmentIntent(snapshot,token,peer,grant.Job,native)
    if e!=nil{return e}
    if e=writeContainment(cfg.SpoolDir,token.OperationID+".containment-start.json",intent);e!=nil{return e}
    containment=&intent
    return nil
-  },closeGUI)
+  }
+  if abort==nil{
+   result.Child,err=simprocess.RunContainedWithEvidenceAndExit(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f,beforeGate,closeGUI)
+  }else{
+   result.Child,err=simprocess.RunContainedWithOperatorAbort(cfg.CgroupRoot,token.OperationID,cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f,beforeGate,closeGUI,abort,func()error{
+    if containment==nil{return errors.New("missing containment intent")}
+    return writeContainment(cfg.SpoolDir,token.OperationID+".abort-intent.json",operatorAbortIntent{Version:1,Intent:*containment,RequestedAt:time.Now().UTC()})
+   })
+  }
 	}else{
 		result.Child,err=simprocess.Run(cfg.Executable,cfg.WorkDir,cfg.GUI,cfg.Cache,proxy.InputURL(),env,f)
 	}
@@ -261,7 +277,10 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	closeErr:=closeProxy()
 	logErr:=errors.Join(f.Sync(),f.Close())
 	f=nil
-	childErr:=err
+ childErr:=err
+ if observation:=abort.Observe();observation.Requested&&containment!=nil{
+  childErr=errors.Join(childErr,writeContainment(cfg.SpoolDir,token.OperationID+".abort-observation.json",operatorAbortObservation{Version:1,Intent:*containment,Observation:observation,ObservedAt:time.Now().UTC()}))
+ }
 	if childErr==nil{err=m.Finish(token)}
 	// Keep the report even when a heartbeat or a transport request failed.
 	var evidence origingrant.TerminalEvidence

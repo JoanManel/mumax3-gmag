@@ -7,6 +7,7 @@ import (
  "strconv"
  "runtime"
  "strings"
+ "time"
 
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
  "github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
@@ -92,4 +93,18 @@ func matchesContainmentIntent(start containmentIntent,s gpucontrol.RecoverySnaps
  start.Peer!=p||start.Job!=d.JobID||start.Revision<=0||start.Revision>s.Revision||!validNative(start.Native)||
  (s.Managed&&(!validHex(start.CheckpointID,16)||start.CheckpointID!=s.RunningCheckpointID))||
  (!s.Managed&&start.CheckpointID!=""))
+}
+
+ // Separate evidence for explicit operator termination. Never accepted by
+ // the ordinary completion/empty-tree receipt or recovery replay paths.
+type operatorAbortIntent struct{
+ Version int
+ Intent containmentIntent
+ RequestedAt time.Time
+}
+type operatorAbortObservation struct{
+ Version int
+ Intent containmentIntent
+ Observation simprocess.AbortObservation
+ ObservedAt time.Time
 }

@@ -13,6 +13,7 @@ import (
  "time"
 
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
+ "github.com/mumax/3/cmd/mumax3-server/internal/simprocess"
 )
 
 // SimulationViews is ephemeral; it never recovers GUI addresses from files,
@@ -30,6 +31,7 @@ type simulationView struct {
  ctx context.Context
  cancel context.CancelFunc
  proxy *httputil.ReverseProxy
+ abort *simprocess.AbortControl
 }
 func NewSimulationViews()*SimulationViews{
  return &SimulationViews{active:map[gpucontrol.Token]*simulationView{}}
@@ -54,6 +56,18 @@ func(v *SimulationViews) open(t gpucontrol.Token,job string)(func(string)error,f
   if tr!=nil{tr.CloseIdleConnections()}
  }
  return report,closeView
+}
+func(v *SimulationViews) setAbort(t gpucontrol.Token,abort *simprocess.AbortControl){
+ v.mu.Lock();defer v.mu.Unlock()
+ if entry:=v.active[t];entry!=nil{entry.abort=abort}
+}
+func(v *SimulationViews) KillURL(s gpucontrol.DurableStatus)string{
+ if v==nil||!s.Healthy||s.Uncertain||s.Activity!=gpucontrol.Running{return ""}
+ v.mu.Lock();defer v.mu.Unlock()
+ if entry:=v.active[s.Token];entry!=nil&&entry.job==s.JobID&&entry.address!=""&&entry.abort.Ready(){
+  return strings.Replace(entry.address,"/gmag-open/","/gmag-kill/",1)
+ }
+ return ""
 }
 func validGUIAddress(addr string)bool{
  host,port,e:=net.SplitHostPort(addr)
@@ -101,6 +115,7 @@ func(s *simulationView) report(addr string)error{
   if e!=nil||host!="127.0.0.1"||r.Host!=address||r.URL.RawPath!=""||r.URL.RawQuery!=""{
    http.Error(w,"invalid simulation GUI target",403);return
   }
+  if r.URL.Path=="/gmag-kill/"+s.token.OperationID{s.serveKill(w,r,origin);return}
   s.serve(w,r,origin,entry)
  })
  server:=&http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second}

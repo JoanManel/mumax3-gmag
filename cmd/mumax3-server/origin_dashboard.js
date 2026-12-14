@@ -48,6 +48,9 @@ function append(job){
     const a=document.createElement("a");
     a.textContent="Open simulation GUI (if ready)";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
     tr.children[1].append(document.createElement("br"),a);
+    if(jobActions){
+     const kill=document.createElement("a");kill.textContent="Kill… (if enabled)";kill.href=url.href.replace("/gmag-open/","/gmag-kill/");kill.target="_blank";kill.rel="noopener noreferrer";tr.children[1].append(document.createElement("br"),kill);
+    }
    }
   }catch{}
  }

@@ -58,6 +58,16 @@ func(a *linuxAuthority)empty()(bool,error){
  if !found{return false,errors.New("missing cgroup populated field")}
  return empty,nil
 }
+// Kill only the exact live cgroup held by the launcher. No path reopen,
+// PID enumeration, fallback to host-wide signalling or permission change.
+func(a *linuxAuthority)terminate()error{
+ fd,e:=unix.Openat(int(a.fd.Fd()),"cgroup.kill",unix.O_WRONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW,0)
+ if e!=nil{return e}
+ f:=os.NewFile(uintptr(fd),"cgroup.kill")
+ n,e:=f.Write([]byte("1"))
+ if n!=1{e=errors.Join(e,io.ErrShortWrite)}
+ return errors.Join(e,f.Close())
+}
 func(a *linuxAuthority)close()error{
  empty,e:=a.empty()
  // Never remove a replacement path in place of the held authority.

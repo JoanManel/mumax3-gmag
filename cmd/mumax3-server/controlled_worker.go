@@ -40,6 +40,7 @@ type workerSettings struct {
  Listen, AdminToken string
  TrustedLocalBrowser bool
  SimulationGUI bool
+ SimulationKill bool
  SimulationGUIRemote *protectedworker.RemoteGUIConfig
  remoteGUIFingerprint []string
  UUIDs []string
@@ -126,7 +127,7 @@ func runControlledWorker()error{
   if o.CAFile!=""{ca,e=peertransport.ReadCA(o.CAFile);if e!=nil{return e}}
   c:=protectedworker.Config{CAPEM:ca,Origin:o.Address,OriginID:o.OriginID,Worker:o.Worker,Credential:o.Credential,
    Executable:settings.Executable,WorkDir:settings.WorkDir,SpoolDir:settings.SpoolDir,Cache:settings.Cache,
-   ParentEnv:env,Contain:true,GUI:gui,GUIViews:guiViews,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,BulkTimeout:bulk,HeartbeatInterval:heartbeat}
+   ParentEnv:env,Contain:true,GUI:gui,GUIViews:guiViews,OperatorKill:settings.SimulationKill,CgroupRoot:settings.CgroupRoot,RequestTimeout:request,BulkTimeout:bulk,HeartbeatInterval:heartbeat}
   if e=protectedworker.CheckConfig(c);e!=nil{return e}
   origins=append(origins,c)
  }
