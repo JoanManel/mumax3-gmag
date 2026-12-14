@@ -58,12 +58,7 @@ synthetic UI behavior. No physical or live lab validation yet.
 
 ## Remaining compatibility
 
-T2: optional per-attempt simulation GUI, safely bound and identified by
-worker/slot, verify existing engine GUI behavior and lifecycle on both
-platforms. The protected worker currently deliberately passes -http=""
-and rejects GUI values, so no remote GUI or manual kill is implemented.
-A GUI is an arbitrary MuMax command console for trusted users, not a
-sandbox. Do not equate operator interruption with GPU reallocation.
+T2a adds optional per-attempt local GUI; see [simulation GUI](simulation-gui.md). T2b direct trusted-LAN access remains pending. No new server kill endpoint. A GUI is an arbitrary MuMax command console for trusted users, not a sandbox. Do not equate operator interruption with GPU reallocation.
 T3: review safe job reload/requeue/removal under protected origin ownership,
 retaining receipts/attempt evidence; do not expose legacy kill/rm RPCs to
 the protected origin or erase a completed/uncertain ledger to emulate them.

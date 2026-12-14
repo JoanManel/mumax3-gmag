@@ -216,6 +216,8 @@ def worker(args):
                 HeartbeatInterval="2s", PollInterval="2s")
     if args.trusted_local_browser:
         config["TrustedLocalBrowser"]=True
+    if args.simulation_gui:
+        config["SimulationGUI"]=True
     if enrolled:
         config.update(enrolled)
     write_json(root/"worker.json",config)
@@ -290,7 +292,7 @@ def main():
     p=cmd("worker",worker);p.add_argument("--engine",required=True);p.add_argument("--smi",default="nvidia-smi")
     p.add_argument("--listen",default="127.0.0.1:35461");p.add_argument("--gpu",action="append",required=True)
     p.add_argument("--invite",action="append",required=True);p.add_argument("--cgroup")
-    p.add_argument("--mode",choices=("standalone","managed"),default="standalone");p.add_argument("--enrollment");p.add_argument("--trusted-local-browser",action="store_true")
+    p.add_argument("--mode",choices=("standalone","managed"),default="standalone");p.add_argument("--enrollment");p.add_argument("--trusted-local-browser",action="store_true");p.add_argument("--simulation-gui",action="store_true")
     p=cmd("submit",submit);p.add_argument("--name",required=True);p.add_argument("--steps",type=int,default=10)
     p=cmd("status",status);p.add_argument("--role",choices=("origin","worker"),required=True)
     cmd("verify",verify)
