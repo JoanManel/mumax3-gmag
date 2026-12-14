@@ -44,6 +44,7 @@ func(p *protectedOrigin) serveResults(w http.ResponseWriter,r *http.Request){
   if e!=nil{http.Error(w,"result listing unavailable",409);return}
   evidence:="unverified_legacy_output"
   if browser.Recorded{evidence="recorded_completion_metadata_matches_bytes_not_reverified"}
+  if record!=nil&&record.Terminal.Disposition==origingrant.OperatorAbort{evidence="interrupted_partial_output_metadata_matches_bytes_not_reverified"}
   sendOrigin(w,resultPage{"gmag-mumax-origin-results/1",in.Job,in.Directory,next,evidence,entries,attemptfs.ResultDownloadLimit})
   return
  }

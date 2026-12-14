@@ -54,7 +54,7 @@ function append(job){
    }
   }catch{}
  }
- if(jobActions&&job.OutputPresent&&["completed","failed"].includes(job.State)){
+ if(jobActions&&job.OutputPresent&&["completed","failed","interrupted"].includes(job.State)){
   const again=document.createElement("button");again.textContent="Run again (original inputs)";
   again.onclick=()=>{
    if(!jobActions||busy||actionBusy||!connected()||!again.isConnected)return;
@@ -66,7 +66,7 @@ function append(job){
  }
  g.body.append(tr);loaded++;
  const item={job,row:tr,panel:null};g.jobs.push(item);
- if(job.OutputPresent&&["completed","failed","output_unverified"].includes(job.State)){
+ if(job.OutputPresent&&["completed","failed","interrupted","output_unverified"].includes(job.State)){
   const button=document.createElement("button");button.textContent="Browse results";
   tr.children[3].append(button);
   let panel=null;
@@ -137,7 +137,7 @@ async function browse(job,container,dir,after){
   const data=await res.json();
   if(current!==generation||!container.isConnected||browseEpoch.get(container)!==sequence)return;
   if(data.Protocol!=="gmag-mumax-origin-results/1"||data.Job!==job||data.Directory!==dir)throw Error("Unexpected result response.");
-  label.textContent=job+" / "+(dir||".")+" · "+(data.Evidence==="unverified_legacy_output"?"Unverified historical output":"Completion metadata matches; result bytes not reverified");
+  label.textContent=job+" / "+(dir||".")+" · "+(data.Evidence==="unverified_legacy_output"?"Unverified historical output":data.Evidence==="interrupted_partial_output_metadata_matches_bytes_not_reverified"?"Interrupted simulation — partial output; result bytes not reverified":"Completion metadata matches; result bytes not reverified");
   if(dir||after){
    const b=document.createElement("button");b.textContent=after?"First page":"Parent directory";
    b.onclick=()=>browse(job,container,after?dir:dir.split("/").slice(0,-1).join("/"),"");container.append(b);

@@ -3,6 +3,7 @@ package simprocess
 import (
  "errors"
  "sync"
+ "time"
 )
 
 var ErrOperatorAbort=errors.New("explicit operator abort; normal terminal evidence unavailable")
@@ -13,6 +14,7 @@ var ErrOperatorAbort=errors.New("explicit operator abort; normal terminal eviden
 // close successfully. Neither proves physical GPU availability.
 type AbortObservation struct{
  Requested, Issued, TreeEmpty bool
+ StartNS, DurationNS int64
 }
 
 // AbortControl holds a live, one-shot operation-specific authority. It is
@@ -23,11 +25,12 @@ type AbortControl struct{
  record func()error
  used bool
  observation AbortObservation
+ armedAt time.Time
 }
 func(c *AbortControl) arm(a authority,record func()error){
  if c==nil{return}
  c.mu.Lock();defer c.mu.Unlock()
- c.target=a;c.record=record
+ c.target=a;c.record=record;c.armedAt=time.Now()
 }
 func(c *AbortControl) disarm(){
  if c==nil{return}
@@ -47,7 +50,11 @@ func(c *AbortControl) Observe()AbortObservation{
 func(c *AbortControl) closedEmpty(){
  if c==nil{return}
  c.mu.Lock();defer c.mu.Unlock()
- if c.observation.Requested{c.observation.TreeEmpty=true}
+ if c.observation.Requested{
+  c.observation.TreeEmpty=true
+  c.observation.StartNS=c.armedAt.UnixNano()
+  c.observation.DurationNS=int64(time.Since(c.armedAt))
+ }
 }
 
 // Request records exclusive durable intent before any destructive native

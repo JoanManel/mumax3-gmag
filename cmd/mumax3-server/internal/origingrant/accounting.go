@@ -14,12 +14,20 @@ type TerminalEvidence struct {
  ExitCode int
  LogSHA256 string
  LogBytes int64
+ Disposition string `json:",omitempty"`
 }
+
+const OperatorAbort = "operator_abort"
+
+// Storage-only discriminant outside the unsigned 32-bit native exit-code
+// range. Never expose it as an actual process exit or in a receipt.
+const abortStorageCode int64 = 4294967296
 
 func(e TerminalEvidence) Valid(exit int)bool{
  b,err:=hex.DecodeString(e.LogSHA256)
- return err==nil&&len(b)==32&&hex.EncodeToString(b)==e.LogSHA256&&e.StartNS>0&&e.DurationNS>0&&e.LogBytes>=0&&e.ExitCode>=0&&
- ((exit==0&&e.ExitCode==0)||(exit==1&&e.ExitCode>0))
+ if err!=nil||len(b)!=32||hex.EncodeToString(b)!=e.LogSHA256||e.StartNS<=0||e.DurationNS<=0||e.LogBytes<0{return false}
+ if e.Disposition==OperatorAbort{return exit==1&&e.ExitCode==-1}
+ return e.Disposition==""&&e.ExitCode>=0&&int64(e.ExitCode)<abortStorageCode&&((exit==0&&e.ExitCode==0)||(exit==1&&e.ExitCode>0))
 }
 
 // Shares projects exactly one start and (if successful) one completion

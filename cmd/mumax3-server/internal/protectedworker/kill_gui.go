@@ -11,7 +11,7 @@ import (
 var killPage=template.Must(template.New("kill").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Stop simulation</title>
 <h1>Stop this simulation?</h1><p>Job: {{.Job}}</p><p>GPU: {{.GPU}}</p><p>Operation: {{.Operation}}</p>
 <p>This forcibly terminates the contained process tree. Results may be incomplete.
-The operation remains reserved and requires reconciliation; this is not GPU drain.</p>
+The operation stays reserved until the contained tree is empty and partial output publication is verified. Any uncertainty blocks reuse; this is not GPU drain.</p>
 <form method="post"><button name="confirm" value="kill">Confirm Kill</button></form>
 <p><a href="/gmag-open/{{.Operation}}">Cancel — return to simulation</a></p></html>`))
 

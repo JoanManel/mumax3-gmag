@@ -226,7 +226,7 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
  case "/dashboard","/dashboard.js","/gmag/v1/dashboard-history","/gmag/v1/dashboard-results","/gmag/v1/dashboard-download","/gmag/v1/dashboard-reload","/gmag/v1/dashboard-rerun":p.serveDashboard(w,r);return
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/verify-publication-large","/gmag/v1/verify-pending-publication-large","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/verify-publication-large","/gmag/v1/verify-pending-publication-large","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/seal-abort","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
@@ -248,7 +248,7 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if admin{http.Error(w,"worker credential required",403);return}
   p.observePublication(w,r,worker);return
  }
-	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"||r.URL.Path=="/gmag/v1/publish"{
+	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"||r.URL.Path=="/gmag/v1/seal-abort"||r.URL.Path=="/gmag/v1/publish"{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveTerminal(w,r,worker);return
 	}
@@ -296,7 +296,7 @@ func(p *protectedOrigin) replyError(w http.ResponseWriter,e error){
 }
 
 func isBulkOriginRoute(route string)bool{
- switch route{case attemptfs.Route,"/gmag/v1/worker-log","/gmag/v1/seal","/gmag/v1/publish":return true}
+ switch route{case attemptfs.Route,"/gmag/v1/worker-log","/gmag/v1/seal","/gmag/v1/seal-abort","/gmag/v1/publish":return true}
  return false
 }
 
@@ -387,8 +387,9 @@ type terminalRequest = origingrant.TerminalRequest
 func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,worker string){
 	var in terminalRequest
 	if e:=decodeOne(http.MaxBytesReader(w,r.Body,8192),&in);e!=nil{http.Error(w,"invalid request",400);return}
-	seal:=r.URL.Path=="/gmag/v1/seal"
-	if seal&&(in.ExitStatus==nil||in.Evidence==nil||!in.Evidence.Valid(*in.ExitStatus))||!seal&&(in.ExitStatus!=nil||in.Evidence!=nil){
+ abortSeal:=r.URL.Path=="/gmag/v1/seal-abort"
+ seal:=r.URL.Path=="/gmag/v1/seal"||abortSeal
+ if seal&&(in.ExitStatus==nil||in.Evidence==nil||!in.Evidence.Valid(*in.ExitStatus)||abortSeal!=(in.Evidence.Disposition==origingrant.OperatorAbort))||!seal&&(in.ExitStatus!=nil||in.Evidence!=nil){
 		http.Error(w,"invalid exit report",400);return
 	}
 	req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
@@ -432,7 +433,7 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 			if markErr!=nil{p.replyError(w,markErr);return}
 			http.Error(w,"staged output uncertain",503);return
 		}
-		rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest,*in.Evidence)
+  if abortSeal{rec,e=p.ledger.SealAbort(req,rec.Job,manifest,*in.Evidence)}else{rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest,*in.Evidence)}
 	}
 	if e!=nil{p.replyError(w,e);return}
 	sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})

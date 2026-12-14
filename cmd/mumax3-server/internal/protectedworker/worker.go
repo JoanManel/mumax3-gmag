@@ -48,6 +48,7 @@ type Result struct {
 	LogPath, ReportPath, ReceiptPath string
 	Published bool
 	Released bool
+ Interrupted bool
 	Receipt origingrant.Record
 }
 
@@ -110,7 +111,7 @@ func(c client) bulkClient()*http.Client{
 }
 
 func(c client) call(route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
- if route=="seal"||route=="publish"{c.http=c.bulkClient()}
+ if route=="seal"||route=="seal-abort"||route=="publish"{c.http=c.bulkClient()}
  return c.callContext(context.Background(),route,req,exit,evidence...)
 }
 func(c client) callContext(ctx context.Context,route string,req origingrant.Request,exit *int,evidence ...origingrant.TerminalEvidence)(origingrant.Record,error){
@@ -278,8 +279,16 @@ func RunOnce(m *gpucontrol.DurableManager,b gpubinding.Binding,cfg Config)(resul
 	logErr:=errors.Join(f.Sync(),f.Close())
 	f=nil
  childErr:=err
- if observation:=abort.Observe();observation.Requested&&containment!=nil{
-  childErr=errors.Join(childErr,writeContainment(cfg.SpoolDir,token.OperationID+".abort-observation.json",operatorAbortObservation{Version:1,Intent:*containment,Observation:observation,ObservedAt:time.Now().UTC()}))
+ if observation:=abort.Observe();observation.Requested{
+  result.Interrupted=true
+  if containment==nil{return result,errors.New("missing abort containment evidence")}
+  persistErr:=writeContainment(cfg.SpoolDir,token.OperationID+".abort-observation.json",operatorAbortObservation{Version:1,Intent:*containment,Observation:observation,ObservedAt:time.Now().UTC()})
+  // Never reuse the normal child report or its recovery evidence for a kill.
+  if !errors.Is(childErr,simprocess.ErrOperatorAbort)||!observation.Issued||!observation.TreeEmpty||observation.StartNS<=0||observation.DurationNS<=0{
+   return result,errors.Join(childErr,persistErr,errors.New("operator abort not verified"))
+  }
+  if e:=errors.Join(persistErr,hbErr,closeErr,logErr,proxy.Err());e!=nil{return result,e}
+  return finalizeOperatorAbort(m,c,cfg,result,*containment,req,grant.Job,observation)
  }
 	if childErr==nil{err=m.Finish(token)}
 	// Keep the report even when a heartbeat or a transport request failed.

@@ -90,6 +90,7 @@ func collectHistory(ctx context.Context,rootPath string,ledger *origingrant.Ledg
    if !r.OutputPresent{r.State="completed_output_missing"}
    // A historical completed record is not a fresh byte verification.
    if r.OutputPresent&&rec.ExitStatus==1{r.State="failed"}
+   if rec.Interrupted{if r.OutputPresent{r.State="interrupted"}else{r.State="interrupted_output_missing"}}
   }
   rows[key]=r
   if len(rows)>historyLimit{return nil,errors.New("history observation limit")}
