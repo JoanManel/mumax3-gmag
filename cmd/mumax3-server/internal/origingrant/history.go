@@ -11,6 +11,7 @@ type HistoryEntry struct{
  State State
  ExitStatus int
  DurationNS int64
+ Interrupted bool
 }
 
 // History observes retained reservations in one read statement. No no-grant
@@ -20,7 +21,7 @@ func(l *Ledger) History(ctx context.Context,limit int)([]HistoryEntry,error){
  if limit<1||limit>100000{return nil,ErrState}
  l.mu.Lock();defer l.mu.Unlock()
  if l.closed||l.fault!=nil{return nil,ErrPersistence}
- rows,e:=l.conn.SQL.QueryContext(ctx,"SELECT job_path,job_key,state,exit_status,terminal_duration_ns FROM grants WHERE job_path IS NOT NULL ORDER BY job_key LIMIT ?",limit+1)
+ rows,e:=l.conn.SQL.QueryContext(ctx,"SELECT job_path,job_key,state,exit_status,terminal_duration_ns,terminal_exit_code FROM grants WHERE job_path IS NOT NULL ORDER BY job_key LIMIT ?",limit+1)
  if e!=nil{return nil,e}
  defer rows.Close()
  out:=[]HistoryEntry{}
@@ -28,7 +29,8 @@ func(l *Ledger) History(ctx context.Context,limit int)([]HistoryEntry,error){
   var r HistoryEntry
   var key string
   var exit sql.NullInt64
-  if e=rows.Scan(&r.Job,&key,&r.State,&exit,&r.DurationNS);e!=nil{return nil,e}
+  var terminalCode int64
+  if e=rows.Scan(&r.Job,&key,&r.State,&exit,&r.DurationNS,&terminalCode);e!=nil{return nil,e}
   k,e:=jobKey(r.Job)
   if e!=nil||k!=key||len(r.Job)>1024||r.DurationNS<0||len(out)>=limit{return nil,ErrState}
   switch r.State{
@@ -41,6 +43,8 @@ func(l *Ledger) History(ctx context.Context,limit int)([]HistoryEntry,error){
    r.ExitStatus=int(exit.Int64)
   }
   if r.State==Completed&&r.ExitStatus<0{return nil,ErrState}
+  r.Interrupted=terminalCode==abortStorageCode
+  if terminalCode<0||terminalCode>abortStorageCode||r.Interrupted&&(r.ExitStatus!=1||r.State!=Completed&&r.State!=Sealed&&r.State!=Installing){return nil,ErrState}
   out=append(out,r)
  }
  if e=rows.Err();e!=nil{return nil,e}

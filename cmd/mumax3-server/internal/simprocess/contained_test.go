@@ -15,13 +15,20 @@ import (
 func TestMain(m *testing.M){
  if len(os.Args)==2&&os.Args[1]==LauncherArg{os.Exit(LauncherMain())}
  switch os.Getenv("GMAG_CONTAIN_TEST_ROLE"){
- case "child":
+ case "child","abort-child":
   self,e:=os.Executable();if e!=nil{os.Exit(8)}
   cmd:=exec.Command(self,"--fixture-grandchild")
   cmd.Env=append(os.Environ(),"GMAG_CONTAIN_TEST_ROLE=grandchild")
   // The descendant does not hold the launcher's report pipe.
   if e=cmd.Start();e!=nil{os.Exit(9)}
   _ = cmd.Process.Release()
+  if os.Getenv("GMAG_CONTAIN_TEST_ROLE")=="abort-child"{
+   until:=time.Now().Add(25*time.Second)
+   for time.Now().Before(until){
+    if _,e=os.Stat(filepath.Join(os.Getenv("GMAG_CONTAIN_TEST_BARRIER"),"release"));e==nil{os.Exit(0)}
+    time.Sleep(10*time.Millisecond)
+   }
+  }
   os.Exit(7)
  case "grandchild":
   dir:=os.Getenv("GMAG_CONTAIN_TEST_BARRIER")

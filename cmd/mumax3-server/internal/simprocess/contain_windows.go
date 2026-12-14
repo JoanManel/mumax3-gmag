@@ -31,6 +31,12 @@ func(a *windowsAuthority)empty()(bool,error){
  e:=windows.QueryInformationJobObject(a.job,windows.JobObjectBasicAccountingInformation,uintptr(unsafe.Pointer(&info)),uint32(unsafe.Sizeof(info)),nil)
  return e==nil&&info.ActiveProcesses==0,e
 }
+var terminateJob=kernelJob.NewProc("TerminateJobObject")
+func(a *windowsAuthority)terminate()error{
+ ok,_,e:=terminateJob.Call(uintptr(a.job),1)
+ if ok==0{return e}
+ return nil
+}
 func(a *windowsAuthority)close()error{
  empty,e:=a.empty()
  // Closing a default job handle does not kill its associated processes.

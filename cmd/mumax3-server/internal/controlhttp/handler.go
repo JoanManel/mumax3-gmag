@@ -16,6 +16,7 @@ import (
  "sync"
  "time"
 
+ "github.com/mumax/3/cmd/mumax3-server/internal/browseraccess"
  "github.com/mumax/3/cmd/mumax3-server/internal/gpucontrol"
  "github.com/mumax/3/cmd/mumax3-server/internal/protectedworker"
 )
@@ -30,6 +31,8 @@ type Device struct {
  Eligible,Drained bool
  ExternalAllowed *bool `json:",omitempty"`
  LocalDrained bool
+ SimulationGUI string `json:",omitempty"`
+ SimulationKill string `json:",omitempty"`
 }
 type View struct {
  Session string
@@ -49,6 +52,8 @@ type Handler struct {
  address,token,session string
  stopping bool
  recovery *protectedworker.RecoveryInspector
+ browser *browseraccess.Access
+ simulations *protectedworker.SimulationViews
 }
 func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
  host,port,e:=net.SplitHostPort(address)
@@ -65,7 +70,17 @@ func New(m *gpucontrol.DurableManager,address,token string)(*Handler,error){
 func NewWithRecovery(m *gpucontrol.DurableManager,address,token,spool string,origins []protectedworker.Config)(*Handler,error){
  h,e:=New(m,address,token);if e!=nil{return nil,e}
  h.recovery=protectedworker.NewRecoveryInspector(m,spool,origins)
+ if len(origins)>0{h.simulations=origins[0].GUIViews}
  return h,nil
+}
+
+// TrustLocalBrowser is explicitly selected during startup, before serving.
+// The listener is already required to be literal loopback by New.
+func(h *Handler) TrustLocalBrowser()error{
+ host,_,e:=net.SplitHostPort(h.address);if e!=nil{return e}
+ mask:="/32";if strings.Contains(host,":"){mask="/128"}
+ h.browser,e=browseraccess.New(host+mask)
+ return e
 }
 
 func(h *Handler) view()View{
@@ -76,6 +91,8 @@ func(h *Handler) view()View{
  for _,s:=range states{
   d:=Device{DurableStatus:s,Eligible:s.Eligible()&&!h.stopping,Drained:s.Drained(),LocalDrained:s.LocalDrainObserved()}
   if allowed,managed:=s.ExternalPermission();managed{d.ExternalAllowed=&allowed}
+  d.SimulationGUI=h.simulations.URL(s)
+  d.SimulationKill=h.simulations.KillURL(s)
   v.GPUs=append(v.GPUs,d)
  }
  return v
@@ -97,13 +114,15 @@ func(h *Handler) ServeHTTP(w http.ResponseWriter,r *http.Request){
  switch r.URL.Path{
  case "/","/control.js":
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
-  if r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,page)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,script)}
+  if r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,h.browser.Page(page,r))}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,script)}
   return
  case "/control/v1/status","/control/v1/permission","/control/v1/drain-all","/control/v1/recovery","/control/v1/recovery-origin","/control/v1/recovery-spool","/control/v1/recovery-publication","/control/v1/recovery-process","/control/v1/reconcile-denied-preview","/control/v1/reconcile-denied-commit","/control/v1/reconcile-completed-preview","/control/v1/reconcile-completed-commit","/control/v1/reconcile-epoch-preview","/control/v1/reconcile-epoch-disable-all-commit","/control/v1/replay-publication-preview","/control/v1/replay-publication-commit":
  default:http.NotFound(w,r);return
  }
  auth:=r.Header.Get("Authorization")
- if !strings.HasPrefix(auth,"Bearer ")||subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth,"Bearer ")),[]byte(h.token))!=1{http.Error(w,"unauthorized",401);return}
+ ordinary:=r.URL.Path=="/control/v1/status"||r.URL.Path=="/control/v1/permission"||r.URL.Path=="/control/v1/drain-all"
+ bearer:=strings.HasPrefix(auth,"Bearer ")&&subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth,"Bearer ")),[]byte(h.token))==1
+ if !bearer&&!(ordinary&&h.browser.Allows(r,"http://"+h.address)){http.Error(w,"unauthorized",401);return}
  // Standalone epoch recovery is an explicitly named deny-all action.
  if r.URL.Path=="/control/v1/reconcile-epoch-preview"||r.URL.Path=="/control/v1/reconcile-epoch-disable-all-commit"{
   if r.Method!="POST"{http.Error(w,"POST required",405);return}

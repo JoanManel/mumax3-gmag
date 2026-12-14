@@ -1,6 +1,9 @@
 "use strict";
 const el=id=>document.getElementById(id);
-let token="",generation=0,busy=false,next="",loaded=0;
+let token="",generation=0,busy=false,next="",loaded=0,jobActions=false,actionBusy=false;
+const browser=document.querySelector('meta[name="gmag-browser-access"]')?.content||"";
+const connected=()=>!!(browser||token);
+const headers=()=>({...browser?{"X-GMAG-Browser":browser}:{Authorization:"Bearer "+token},"Content-Type":"application/json"});
 const groups=new Map(),seen=new Set(),opened=new Set();
 const browseEpoch=new WeakMap();
 function filterLoaded(){
@@ -21,6 +24,7 @@ el("filter").oninput=filterLoaded;el("state-filter").onchange=filterLoaded;
 function msg(text){el("message").textContent=text;}
 function clear(){
  for(const [name,g] of groups){if(g.details.open)opened.add(name);else opened.delete(name);}
+ jobActions=false;el("reload-queue").hidden=true;
  groups.clear();seen.clear();el("users").replaceChildren();next="";loaded=0;el("progress").textContent="";el("counts").textContent="Not connected.";el("more").hidden=true;filterLoaded();
 }
 function cell(row,tag,text){const c=document.createElement(tag);c.textContent=text;row.append(c);return c;}
@@ -37,9 +41,32 @@ function append(job){
  }
  const tr=document.createElement("tr");
  for(const value of [job.Job,job.State,job.InputPresent?"Present":"Not observed",job.OutputPresent?"Present":"Not observed",job.DurationNS])cell(tr,"td",value);
+ if(job.State==="active"&&typeof job.SimulationGUI==="string"){
+  try{
+   const url=new URL(job.SimulationGUI);
+   if(url.protocol==="https:"&&!url.username&&!url.password&&!url.search&&!url.hash&&/^\/gmag-open\/[0-9a-f]{32}$/.test(url.pathname)){
+    const a=document.createElement("a");
+    a.textContent="Open simulation GUI (if ready)";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
+    tr.children[1].append(document.createElement("br"),a);
+    if(jobActions){
+     const kill=document.createElement("a");kill.textContent="Kill… (if enabled)";kill.href=url.href.replace("/gmag-open/","/gmag-kill/");kill.target="_blank";kill.rel="noopener noreferrer";tr.children[1].append(document.createElement("br"),kill);
+    }
+   }
+  }catch{}
+ }
+ if(jobActions&&job.OutputPresent&&["completed","failed","interrupted"].includes(job.State)){
+  const again=document.createElement("button");again.textContent="Run again (original inputs)";
+  again.onclick=()=>{
+   if(!jobActions||busy||actionBusy||!connected()||!again.isConnected)return;
+   if(!confirm("Create a new job from the frozen original inputs of "+job.Job+"? Existing results will be preserved."))return;
+   const requestID=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+   jobAction("rerun",{Job:job.Job,RequestID:requestID},again);
+  };
+  tr.children[0].append(document.createElement("br"),again);
+ }
  g.body.append(tr);loaded++;
  const item={job,row:tr,panel:null};g.jobs.push(item);
- if(job.OutputPresent&&["completed","failed","output_unverified"].includes(job.State)){
+ if(job.OutputPresent&&["completed","failed","interrupted","output_unverified"].includes(job.State)){
   const button=document.createElement("button");button.textContent="Browse results";
   tr.children[3].append(button);
   let panel=null;
@@ -52,15 +79,16 @@ function append(job){
  }
 }
 async function load(reset){
- if(!token||busy)return;
+ if(!connected()||busy||actionBusy)return;
  if(reset)clear();
  const current=generation;busy=true;el("more").disabled=true;el("refresh").disabled=true;
  try{
-  const res=await fetch("/gmag/v1/dashboard-history",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({After:next,Limit:100}),cache:"no-store",signal:AbortSignal.timeout(35000)});
+  const res=await fetch("/gmag/v1/dashboard-history",{method:"POST",headers:headers(),body:JSON.stringify({After:next,Limit:100}),cache:"no-store",signal:AbortSignal.timeout(35000)});
   if(!res.ok)throw Error("History unavailable ("+res.status+").");
   const data=await res.json();
   if(current!==generation)return;
   if(data.Protocol!=="gmag-mumax-origin-history/1")throw Error("Unexpected history protocol.");
+  jobActions=data.JobActions===true;el("reload-queue").hidden=!jobActions;
   for(const job of data.Jobs)append(job);
   filterLoaded();
   next=data.Next;
@@ -68,18 +96,37 @@ async function load(reset){
   el("progress").textContent=loaded+" loaded; "+data.Total+" observed at "+data.ObservedAt+". Pages are live observations; refresh for changes.";
   el("more").hidden=!next;msg("Connected.");
  }catch(e){if(current===generation){clear();msg(e.message);}}
- finally{busy=false;el("more").disabled=false;el("refresh").disabled=!token;if(current!==generation&&token)load(true);}
+ finally{busy=false;el("more").disabled=false;el("refresh").disabled=!connected();if(current!==generation&&connected())load(true);}
 }
 el("connect").onclick=()=>{generation++;token=el("token").value;el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";load(true);};
 el("disconnect").onclick=()=>{generation++;token="";el("token").value="";clear();opened.clear();el("filter").value="";el("state-filter").value="";el("refresh").disabled=true;msg("Disconnected.");};
 el("refresh").onclick=()=>load(true);
 el("more").onclick=()=>load(false);
+el("reload-queue").onclick=()=>jobAction("reload",{},el("reload-queue"));
+
+async function jobAction(action,body,button){
+ if(!connected()||!jobActions||busy||actionBusy)return;
+ const current=generation;actionBusy=true;button.disabled=true;
+ let notice="";
+ try{
+  const res=await resultRequest(action,body);
+  if(!res.ok)throw Error("Job action not confirmed ("+res.status+"). Refresh history before repeating.");
+  const data=await res.json();
+  if(data.Protocol!=="gmag-mumax-job-action/1"||data.Action!==action)throw Error("Unexpected job action response. Refresh history.");
+  if(action==="rerun"&&typeof data.NewJob!=="string")throw Error("Missing new job identity. Refresh history.");
+  notice=action==="rerun"?"New queued job: "+data.NewJob:"Queue reloaded.";
+ }catch(e){notice=e.message;}
+ finally{
+  actionBusy=false;button.disabled=false;
+  if(current===generation){await load(true);if(current===generation)msg(notice);}
+ }
+}
 
 async function resultRequest(route,body){
- return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(35000)});
+ return fetch("/gmag/v1/dashboard-"+route,{method:"POST",headers:headers(),body:JSON.stringify(body),cache:"no-store",signal:AbortSignal.timeout(35000)});
 }
 async function browse(job,container,dir,after){
- if(!token||!container.isConnected)return;
+ if(!connected()||!container.isConnected)return;
  const current=generation,sequence=(browseEpoch.get(container)||0)+1;
  browseEpoch.set(container,sequence);
  container.replaceChildren();
@@ -90,7 +137,7 @@ async function browse(job,container,dir,after){
   const data=await res.json();
   if(current!==generation||!container.isConnected||browseEpoch.get(container)!==sequence)return;
   if(data.Protocol!=="gmag-mumax-origin-results/1"||data.Job!==job||data.Directory!==dir)throw Error("Unexpected result response.");
-  label.textContent=job+" / "+(dir||".")+" · "+(data.Evidence==="unverified_legacy_output"?"Unverified historical output":"Completion metadata matches; result bytes not reverified");
+  label.textContent=job+" / "+(dir||".")+" · "+(data.Evidence==="unverified_legacy_output"?"Unverified historical output":data.Evidence==="interrupted_partial_output_metadata_matches_bytes_not_reverified"?"Interrupted simulation — partial output; result bytes not reverified":"Completion metadata matches; result bytes not reverified");
   if(dir||after){
    const b=document.createElement("button");b.textContent=after?"First page":"Parent directory";
    b.onclick=()=>browse(job,container,after?dir:dir.split("/").slice(0,-1).join("/"),"");container.append(b);
@@ -125,3 +172,5 @@ async function downloadResult(job,file,button,limit){
  }catch(e){if(current===generation)msg(e.message);}
  finally{button.disabled=false;}
 }
+
+if(browser){el("login").remove();load(true);}

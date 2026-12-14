@@ -151,12 +151,20 @@ func lookup(q queryer,req Request)(Record,bool,error){
 	var worker,gpu string
 	var job sql.NullString
 	var exit sql.NullInt64
-	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic,heartbeat_ns,manifest_sha256,manifest_files,manifest_bytes,terminal_start_ns,terminal_duration_ns,terminal_exit_code,terminal_log_sha256,terminal_log_bytes FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic,&r.HeartbeatNS,&r.Manifest.SHA256,&r.Manifest.Files,&r.Manifest.Bytes,&r.Terminal.StartNS,&r.Terminal.DurationNS,&r.Terminal.ExitCode,&r.Terminal.LogSHA256,&r.Terminal.LogBytes)
+ var terminalCode int64
+	e:=q.QueryRow("SELECT worker,gpu_uuid,job_path,state,exit_status,diagnostic,heartbeat_ns,manifest_sha256,manifest_files,manifest_bytes,terminal_start_ns,terminal_duration_ns,terminal_exit_code,terminal_log_sha256,terminal_log_bytes FROM grants WHERE operation_id=?",req.OperationID).Scan(&worker,&gpu,&job,&r.State,&exit,&r.Diagnostic,&r.HeartbeatNS,&r.Manifest.SHA256,&r.Manifest.Files,&r.Manifest.Bytes,&r.Terminal.StartNS,&r.Terminal.DurationNS,&terminalCode,&r.Terminal.LogSHA256,&r.Terminal.LogBytes)
 	if e==sql.ErrNoRows{return Record{},false,nil}
 	if e!=nil{return Record{},false,e}
 	if worker!=req.Worker||gpu!=req.GPU{return Record{},false,ErrIdentity}
 	r.Job=job.String
 	if exit.Valid{r.ExitStatus=int(exit.Int64)}
+ if terminalCode==abortStorageCode{
+  r.Terminal.Disposition=OperatorAbort;r.Terminal.ExitCode=-1
+  if !r.Terminal.Valid(r.ExitStatus){return Record{},false,ErrState}
+ }else{
+  if terminalCode<0||terminalCode>=abortStorageCode||int64(int(terminalCode))!=terminalCode{return Record{},false,ErrState}
+  r.Terminal.ExitCode=int(terminalCode)
+ }
 	return r,true,nil
 }
 
@@ -292,7 +300,19 @@ func(l *Ledger) Heartbeat(req Request)(Record,error){
 
 // Seal freezes the staged output; it is not completion or release authority.
 func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest,evidence TerminalEvidence)(Record,error){
-	if (exit!=0&&exit!=1)||!manifest.valid()||!evidence.Valid(exit){return Record{},ErrState}
+ if evidence.Disposition!=""{return Record{},ErrState}
+ return l.seal(req,job,exit,manifest,evidence)
+}
+
+// SealAbort is a separate explicit disposition, never an ordinary child exit.
+func(l *Ledger) SealAbort(req Request,job string,manifest Manifest,evidence TerminalEvidence)(Record,error){
+ if evidence.Disposition!=OperatorAbort{return Record{},ErrState}
+ return l.seal(req,job,1,manifest,evidence)
+}
+func(l *Ledger) seal(req Request,job string,exit int,manifest Manifest,evidence TerminalEvidence)(Record,error){
+ if (exit!=0&&exit!=1)||!manifest.valid()||!evidence.Valid(exit){return Record{},ErrState}
+ code:=int64(evidence.ExitCode)
+ if evidence.Disposition==OperatorAbort{code=abortStorageCode}
 	l.mu.Lock();defer l.mu.Unlock()
 	if e:=l.validate(req);e!=nil{return Record{},e}
 	tx,e:=l.conn.SQL.Begin();if e!=nil{return Record{},l.fail(e)}
@@ -302,7 +322,7 @@ func(l *Ledger) Seal(req Request,job string,exit int,manifest Manifest,evidence 
 	if !found||r.Job==""||r.Job!=job{return Record{},ErrState}
 	if r.State==Sealed&&r.ExitStatus==exit&&r.Manifest==manifest&&r.Terminal==evidence{return r,nil}
 	if r.State!=Active{return Record{},ErrState}
-	res,e:=tx.Exec("UPDATE grants SET state='sealed',exit_status=?,manifest_sha256=?,manifest_files=?,manifest_bytes=?,terminal_start_ns=?,terminal_duration_ns=?,terminal_exit_code=?,terminal_log_sha256=?,terminal_log_bytes=? WHERE operation_id=? AND state='active'",exit,manifest.SHA256,manifest.Files,manifest.Bytes,evidence.StartNS,evidence.DurationNS,evidence.ExitCode,evidence.LogSHA256,evidence.LogBytes,req.OperationID)
+	res,e:=tx.Exec("UPDATE grants SET state='sealed',exit_status=?,manifest_sha256=?,manifest_files=?,manifest_bytes=?,terminal_start_ns=?,terminal_duration_ns=?,terminal_exit_code=?,terminal_log_sha256=?,terminal_log_bytes=? WHERE operation_id=? AND state='active'",exit,manifest.SHA256,manifest.Files,manifest.Bytes,evidence.StartNS,evidence.DurationNS,code,evidence.LogSHA256,evidence.LogBytes,req.OperationID)
 	if e!=nil{return Record{},l.fail(e)}
 	n,e:=res.RowsAffected();if e!=nil||n!=1{return Record{},l.fail(fmt.Errorf("seal affected %d: %v",n,e))}
 	if e=tx.Commit();e!=nil{return Record{},l.fail(e)}

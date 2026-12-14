@@ -18,6 +18,9 @@ import (
 // The helper receives its specification only after kernel containment.
 const LauncherArg = "--gmag-contained-launch"
 
+// LoopbackGUI requests an OS-selected native loopback listener.
+const LoopbackGUI = "127.0.0.1:0"
+
 type launchSpec struct {
  Executable, WorkDir, GUI, Cache, Input string
 }
@@ -29,6 +32,7 @@ type authority interface {
  configure(*exec.Cmd) error
  attach(int) error
  empty()(bool,error)
+ terminate()error
  close()error
  identity()(ContainmentIdentity,error)
 }
@@ -46,7 +50,7 @@ func validOperation(id string)bool{
 }
 func (s launchSpec) valid()bool{
  u,e:=url.Parse(s.Input)
- return filepath.IsAbs(s.Executable)&&filepath.IsAbs(s.WorkDir)&&s.GUI==""&&
+ return filepath.IsAbs(s.Executable)&&filepath.IsAbs(s.WorkDir)&&(s.GUI==""||s.GUI==LoopbackGUI)&&
  e==nil&&u.Scheme=="http"&&u.Hostname()=="127.0.0.1"&&u.Port()!=""&&u.User==nil&&u.RawQuery==""&&u.Fragment==""&&strings.HasSuffix(u.Path,".mx3")
 }
 
@@ -82,16 +86,42 @@ func runContained(cgroupRoot,op,executable,workdir,gui,cache,input string,env []
 // existing normal child result, empty tree and successful authority close.
 func RunContainedWithEvidence(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,beforeGate func(ContainmentIdentity)error)(Result,error){
  if beforeGate==nil{return Result{ExitCode:-1},errors.New("containment recorder required")}
- return runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,nil,beforeGate)
+ return RunContainedWithEvidenceAndExit(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,beforeGate,nil)
 }
 
-func runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func(),beforeGate func(ContainmentIdentity)error)(result Result,err error){
+// RunContainedWithEvidenceAndExit additionally notifies the caller when
+// the launcher exits, before waiting for any remaining descendants. The
+// callback is for revoking the optional UI, never for release evidence.
+func RunContainedWithEvidenceAndExit(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,beforeGate func(ContainmentIdentity)error,afterWait func())(Result,error){
+ if beforeGate==nil{return Result{ExitCode:-1},errors.New("containment recorder required")}
+ return runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,afterWait,beforeGate)
+}
+
+func runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func(),beforeGate func(ContainmentIdentity)error)(Result,error){
+ return runContainedWithAbort(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,afterWait,beforeGate,nil,nil)
+}
+
+// RunContainedWithOperatorAbort is the sole ordinary manual termination
+// path. The default contained launch and all drain paths remain non-killing.
+func RunContainedWithOperatorAbort(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,beforeGate func(ContainmentIdentity)error,afterWait func(),abort *AbortControl,recordAbort func()error)(Result,error){
+ if beforeGate==nil||abort==nil||recordAbort==nil{return Result{ExitCode:-1},errors.New("abort requires containment and durable intent recorder")}
+ return runContainedWithAbort(cgroupRoot,op,executable,workdir,gui,cache,input,env,output,afterWait,beforeGate,abort,recordAbort)
+}
+
+func runContainedWithAbort(cgroupRoot,op,executable,workdir,gui,cache,input string,env []string,output *os.File,afterWait func(),beforeGate func(ContainmentIdentity)error,abort *AbortControl,recordAbort func()error)(result Result,err error){
  result.ExitCode=-1
  spec:=launchSpec{executable,workdir,gui,cache,input}
  if !validOperation(op)||!spec.valid(){return result,errors.New("invalid contained launch")}
  self,e:=os.Executable();if e!=nil{return result,e}
  a,e:=newAuthority(cgroupRoot,op);if e!=nil{return result,e}
- defer func(){err=errors.Join(err,a.close())}()
+ verifiedEmpty:=false
+ defer func(){
+  abort.disarm()
+  closeErr:=a.close()
+  if verifiedEmpty&&closeErr==nil{abort.closedEmpty()}
+  err=errors.Join(err,closeErr)
+  if abort.Observe().Requested{err=errors.Join(err,ErrOperatorAbort)}
+ }()
  cmd:=exec.Command(self,LauncherArg)
  cmd.Env=env
  cmd.Dir=workdir
@@ -114,14 +144,16 @@ func runContainedWithGate(cgroupRoot,op,executable,workdir,gui,cache,input strin
  }
  sendErr:=json.NewEncoder(gate).Encode(spec)
  closeErr:=gate.Close()
+ if sendErr==nil&&closeErr==nil{abort.arm(a,recordAbort)}
  waitErr:=cmd.Wait()
+ abort.disarm()
  if afterWait!=nil{afterWait()}
  // Keep caller-owned heartbeat and file proxy live until descendants exit.
  // No elapsed-time limit is permission to declare the resource free.
  for{
   empty,e:=a.empty()
   if e!=nil{return result,errors.Join(sendErr,closeErr,waitErr,e)}
-  if empty{break}
+  if empty{verifiedEmpty=true;break}
   time.Sleep(100*time.Millisecond)
  }
  var rep launchReply

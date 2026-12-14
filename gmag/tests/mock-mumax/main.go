@@ -111,7 +111,7 @@ func run(args []string, getenv func(string) (string, bool), stdout, stderr io.Wr
 	test := fs.Bool("test", false, "probe fixture GPU")
 	version := fs.Bool("v", true, "version")
 	gpu := fs.Int("gpu", 0, "effective fixture ordinal")
-	_ = fs.String("http", "", "accepted, no GUI started")
+	gui := fs.String("http", "", "optional synthetic loopback GUI")
 	_ = fs.String("cache", "", "accepted, no cache written")
 	_ = fs.Bool("f", false, "accepted, no destructive action")
 	if err := fs.Parse(args); err != nil {
@@ -144,6 +144,22 @@ func run(args []string, getenv func(string) (string, bool), stdout, stderr io.Wr
 	if _, err = httpfs.Read(u.String()); err != nil {
 		return fail(err)
 	}
+ if *gui=="127.0.0.1:0"{
+  l,e:=net.Listen("tcp4",*gui);if e!=nil{return fail(e)}
+  srv:=&http.Server{Handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+   fmt.Fprint(w,"SYNTHETIC TEST GUI "+r.Method)
+  }),ReadHeaderTimeout:time.Second}
+  defer srv.Close()
+  go func(){_ = srv.Serve(l)}()
+  report:=*u
+  report.Path=strings.TrimSuffix(u.Path,".mx3")+".out/gui";report.RawPath=""
+  if e=httpfs.Put(report.String(),[]byte(l.Addr().String()));e!=nil{return fail(e)}
+ }
+ if partial,_:=getenv("GMAG_MOCK_PARTIAL_OUTPUT");partial=="1"{
+  partialURL:=*u
+  partialURL.Path=strings.TrimSuffix(u.Path,".mx3")+".out/mock-partial.txt";partialURL.RawPath=""
+  if e:=httpfs.Put(partialURL.String(),[]byte("SYNTHETIC PARTIAL OUTPUT\n"));e!=nil{return fail(e)}
+ }
 	dir, _ := getenv("GMAG_MOCK_CONTROL_DIR")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

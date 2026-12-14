@@ -29,10 +29,12 @@ type historyRow struct{
  InputPresent,OutputPresent bool
  ExitStatus int
  DurationNS string
+ SimulationGUI string `json:",omitempty"`
 }
 type historyPage struct{
  Protocol,ObservedAt,Next string
  Total int
+ JobActions bool
  Counts map[string]int
  Jobs []historyRow
 }
@@ -88,6 +90,7 @@ func collectHistory(ctx context.Context,rootPath string,ledger *origingrant.Ledg
    if !r.OutputPresent{r.State="completed_output_missing"}
    // A historical completed record is not a fresh byte verification.
    if r.OutputPresent&&rec.ExitStatus==1{r.State="failed"}
+   if rec.Interrupted{if r.OutputPresent{r.State="interrupted"}else{r.State="interrupted_output_missing"}}
   }
   rows[key]=r
   if len(rows)>historyLimit{return nil,errors.New("history observation limit")}
@@ -117,13 +120,18 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
  if r.Host!=thisAddr||(r.Header.Get("Origin")!=""&&r.Header.Get("Origin")!=scheme+"://"+thisAddr)||r.URL.RawQuery!=""{http.Error(w,"invalid dashboard target",403);return}
  if r.URL.Path=="/dashboard"||r.URL.Path=="/dashboard.js"{
   if r.Method!="GET"{http.Error(w,"GET required",405);return}
-  if r.URL.Path=="/dashboard"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,originDashboardPage)}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,originDashboardScript)}
+  if r.URL.Path=="/dashboard"{w.Header().Set("Content-Type","text/html; charset=utf-8");_,_=io.WriteString(w,p.dashboardAccess.Page(originDashboardPage,r))}else{w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=io.WriteString(w,originDashboardScript)}
   return
  }
  if r.Method!="POST"{http.Error(w,"POST required",405);return}
- _,admin,ok:=p.authenticate(r)
- if !ok{http.Error(w,"unauthorized",401);return}
- if !admin{http.Error(w,"administrator required",403);return}
+ // Trusted browser access covers ordinary dashboard routes only. Job
+ // actions require their own explicit opt-in; no worker/recovery authority.
+ if !p.dashboardAccess.Allows(r,scheme+"://"+thisAddr){
+  _,admin,ok:=p.authenticate(r)
+  if !ok{http.Error(w,"unauthorized",401);return}
+  if !admin{http.Error(w,"administrator required",403);return}
+ }
+ if r.URL.Path=="/gmag/v1/dashboard-reload"||r.URL.Path=="/gmag/v1/dashboard-rerun"{p.serveJobAction(w,r);return}
  if r.URL.Path=="/gmag/v1/dashboard-results"||r.URL.Path=="/gmag/v1/dashboard-download"{p.serveResults(w,r);return}
  var in historyRequest
  if e:=decodeOne(http.MaxBytesReader(w,r.Body,4096),&in);e!=nil||in.Limit<1||in.Limit>historyPageLimit||len(in.After)>1024{http.Error(w,"invalid history request",400);return}
@@ -133,5 +141,8 @@ func(p *protectedOrigin) serveDashboard(w http.ResponseWriter,r *http.Request){
  ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
  rows,e:=collectHistory(ctx,p.files.InputRoot,p.ledger)
  if e!=nil{http.Error(w,"history unavailable or observation limit exceeded",503);return}
- sendOrigin(w,makeHistoryPage(rows,in))
+ page:=makeHistoryPage(rows,in)
+ page.JobActions=p.dashboardJobActions
+ if e=p.addSimulationGUILinks(&page);e!=nil{http.Error(w,"GUI link observation unavailable",503);return}
+ sendOrigin(w,page)
 }

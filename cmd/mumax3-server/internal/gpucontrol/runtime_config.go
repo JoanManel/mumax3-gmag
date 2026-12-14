@@ -28,6 +28,9 @@ type EffectiveWorker struct {
 	Origins                                                               []EffectiveOrigin
 	ProbeTimeout, RequestTimeout, HeartbeatInterval, PollInterval         time.Duration
  BulkTimeout time.Duration
+ SimulationGUI bool
+ SimulationKill bool
+ SimulationGUIRemote []string
 }
 type EffectiveOrigin struct {
 	Address, OriginID, Worker, Credential string
@@ -266,6 +269,15 @@ func effectiveFingerprint(w EffectiveWorker, o CoordinationOptions, inventory []
 	descriptor := []any{"gmag-mumax-effective-worker/1", runtime.GOOS, runtime.GOARCH, db, marker, filepath.Clean(o.CredentialFile), probe, exe, dirs, w.UUIDs, origins, hashBytes(envRaw), w.AdminListen, admin, o.Listen, o.MaxBodyBytes, o.MaxIdentifierBytes, int64(w.ProbeTimeout), int64(w.RequestTimeout), int64(w.HeartbeatInterval), int64(w.PollInterval), true, initialNative}
  // Preserve old enrollment when the effective timeout is unchanged.
  if w.BulkTimeout!=0&&w.BulkTimeout!=w.RequestTimeout{descriptor=append(descriptor,[]any{"bulk-timeout",int64(w.BulkTimeout)})}
+ if w.SimulationGUI{descriptor=append(descriptor,[]any{"simulation-gui","loopback-gateway-v1"})}
+ if w.SimulationKill{
+  if !w.SimulationGUI{return "",ErrIdentity}
+  descriptor=append(descriptor,[]any{"operator-kill","explicit-native-termination-retain-v1"})
+ }
+ if len(w.SimulationGUIRemote)>0{
+  if !w.SimulationGUI{return "",ErrIdentity}
+  descriptor=append(descriptor,[]any{"simulation-gui-remote-v1",w.SimulationGUIRemote})
+ }
  raw,e:=json.Marshal(descriptor)
 	if e != nil {
 		return "", ErrIdentity

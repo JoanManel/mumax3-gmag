@@ -25,11 +25,15 @@ import (
 	"unicode"
 
 	"github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
+	"github.com/mumax/3/cmd/mumax3-server/internal/browseraccess"
 	"github.com/mumax/3/cmd/mumax3-server/internal/localdb"
 	"github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
 )
 
 var (
+	dashboardJobActions = flag.Bool("dashboard-job-actions",false,"Enable ordinary protected dashboard queue reload and frozen-input rerun")
+	simulationGUIWorkers = flag.String("simulation-gui-workers","","Explicit comma-separated worker=IP:port TLS GUI endpoint mapping")
+	trustedDashboardClients = flag.String("trusted-dashboard-clients","","Explicit comma-separated client CIDRs for ordinary read-only browser access")
 	protectedCert = flag.String("protected-origin-cert","","External TLS certificate chain PEM")
 	protectedKey = flag.String("protected-origin-key","","External TLS private key PEM")
 	protectedBulkTimeout = flag.Duration("protected-origin-bulk-timeout",0,"Optional longer authenticated file/seal/publication I/O deadline")
@@ -59,6 +63,10 @@ type protectedOrigin struct {
  bulkTimeout time.Duration
  historyObservation sync.Mutex
  resultObservation sync.Mutex
+ dashboardAccess *browseraccess.Access
+ guiWorkers map[string]string
+ dashboardJobActions bool
+ jobAction sync.Mutex
 }
 
 func decodeOne(r io.Reader,dst any)error{
@@ -170,7 +178,7 @@ func(p *protectedOrigin) reload()error{
 			if err!=nil{return err}
 			if d.Type()&os.ModeSymlink!=0{return errors.New("symlink in protected job tree")}
 			if d.IsDir(){
-				if native!=name&&strings.HasSuffix(strings.ToLower(d.Name()),".out"){return filepath.SkipDir}
+				if native!=name&&(strings.HasPrefix(d.Name(),".")||strings.HasSuffix(strings.ToLower(d.Name()),".out")){return filepath.SkipDir}
 				return nil
 			}
 			if !strings.HasSuffix(d.Name(),".mx3")||strings.HasPrefix(d.Name(),"."){return nil}
@@ -217,8 +225,8 @@ func sendOrigin(w http.ResponseWriter,v any){
 func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// A separate handler (not DefaultServeMux) prevents legacy bypasses.
 	switch r.URL.Path{
- case "/dashboard","/dashboard.js","/gmag/v1/dashboard-history","/gmag/v1/dashboard-results","/gmag/v1/dashboard-download":p.serveDashboard(w,r);return
-	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/verify-publication-large","/gmag/v1/verify-pending-publication-large","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
+ case "/dashboard","/dashboard.js","/gmag/v1/dashboard-history","/gmag/v1/dashboard-results","/gmag/v1/dashboard-download","/gmag/v1/dashboard-reload","/gmag/v1/dashboard-rerun":p.serveDashboard(w,r);return
+	case "/gmag/v1/grant","/gmag/v1/query","/gmag/v1/verify-publication","/gmag/v1/verify-pending-publication","/gmag/v1/verify-publication-large","/gmag/v1/verify-pending-publication-large","/gmag/v1/status","/gmag/v1/reload","/gmag/v1/heartbeat","/gmag/v1/seal","/gmag/v1/seal-abort","/gmag/v1/publish","/gmag/v1/worker-log",attemptfs.Route:
 	default:http.NotFound(w,r);return
 	}
 	if r.Method!=http.MethodPost{http.Error(w,"POST required",405);return}
@@ -240,7 +248,7 @@ func(p *protectedOrigin) ServeHTTP(w http.ResponseWriter,r *http.Request){
   if admin{http.Error(w,"worker credential required",403);return}
   p.observePublication(w,r,worker);return
  }
-	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"||r.URL.Path=="/gmag/v1/publish"{
+	if r.URL.Path=="/gmag/v1/heartbeat"||r.URL.Path=="/gmag/v1/seal"||r.URL.Path=="/gmag/v1/seal-abort"||r.URL.Path=="/gmag/v1/publish"{
 		if admin{http.Error(w,"worker credential required",403);return}
 		p.serveTerminal(w,r,worker);return
 	}
@@ -288,7 +296,7 @@ func(p *protectedOrigin) replyError(w http.ResponseWriter,e error){
 }
 
 func isBulkOriginRoute(route string)bool{
- switch route{case attemptfs.Route,"/gmag/v1/worker-log","/gmag/v1/seal","/gmag/v1/publish":return true}
+ switch route{case attemptfs.Route,"/gmag/v1/worker-log","/gmag/v1/seal","/gmag/v1/seal-abort","/gmag/v1/publish":return true}
  return false
 }
 
@@ -312,9 +320,20 @@ func runProtected(root string)error{
   tlsConfig=&tls.Config{MinVersion:tls.VersionTLS13,Certificates:[]tls.Certificate{pair}}
  }
  if *flag_halflife<100*time.Millisecond{return errors.New("invalid share decay half-life")}
+ dashboardAccess,e:=browseraccess.New(*trustedDashboardClients);if e!=nil{return e}
+ // Validate mapping against configured worker credentials before touching DB.
+ var guiWorkers map[string]string
+ if *simulationGUIWorkers!=""{
+  creds,ce:=readCredentials(root,*protectedCredentials);if ce!=nil{return ce}
+  guiWorkers,e=parseGUIWorkers(*simulationGUIWorkers,creds.Workers,thisAddr);if e!=nil{return e}
+ }
  p,e:=openProtected(root,*protectedDB,*protectedCredentials,*protectedInit);if e!=nil{return e}
  defer p.ledger.Close()
  p.bulkTimeout=*protectedBulkTimeout
+ p.dashboardAccess=dashboardAccess
+ p.dashboardJobActions=*dashboardJobActions
+ p.guiWorkers=guiWorkers
+ for worker:=range guiWorkers{if p.creds.Workers[worker]==""{return errors.New("GUI worker mapping changed during startup")}}
  server:=&http.Server{Addr:thisAddr,Handler:p,ReadHeaderTimeout:5*time.Second,ReadTimeout:*protectedIOTimeout,WriteTimeout:*protectedIOTimeout,IdleTimeout:30*time.Second,TLSConfig:tlsConfig,TLSNextProto:map[string]func(*http.Server,*tls.Conn,http.Handler){}}
  fmt.Println("protected origin listening",thisAddr,"TLS",tlsEnabled)
  if tlsEnabled{return server.ListenAndServeTLS("","")}
@@ -368,8 +387,9 @@ type terminalRequest = origingrant.TerminalRequest
 func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,worker string){
 	var in terminalRequest
 	if e:=decodeOne(http.MaxBytesReader(w,r.Body,8192),&in);e!=nil{http.Error(w,"invalid request",400);return}
-	seal:=r.URL.Path=="/gmag/v1/seal"
-	if seal&&(in.ExitStatus==nil||in.Evidence==nil||!in.Evidence.Valid(*in.ExitStatus))||!seal&&(in.ExitStatus!=nil||in.Evidence!=nil){
+ abortSeal:=r.URL.Path=="/gmag/v1/seal-abort"
+ seal:=r.URL.Path=="/gmag/v1/seal"||abortSeal
+ if seal&&(in.ExitStatus==nil||in.Evidence==nil||!in.Evidence.Valid(*in.ExitStatus)||abortSeal!=(in.Evidence.Disposition==origingrant.OperatorAbort))||!seal&&(in.ExitStatus!=nil||in.Evidence!=nil){
 		http.Error(w,"invalid exit report",400);return
 	}
 	req:=origingrant.Request{OriginID:in.OriginID,OperationID:in.OperationID,Worker:worker,GPU:in.GPU}
@@ -413,7 +433,7 @@ func(p *protectedOrigin) serveTerminal(w http.ResponseWriter,r *http.Request,wor
 			if markErr!=nil{p.replyError(w,markErr);return}
 			http.Error(w,"staged output uncertain",503);return
 		}
-		rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest,*in.Evidence)
+  if abortSeal{rec,e=p.ledger.SealAbort(req,rec.Job,manifest,*in.Evidence)}else{rec,e=p.ledger.Seal(req,rec.Job,*in.ExitStatus,manifest,*in.Evidence)}
 	}
 	if e!=nil{p.replyError(w,e);return}
 	sendOrigin(w,originReply{OriginID:p.ledger.ID(),Found:true,Record:&rec})

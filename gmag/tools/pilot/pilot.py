@@ -110,6 +110,8 @@ def origin(args):
                   Database=str(root/"state/origin.sqlite3"),
                   Credentials=str(root/"private/credentials.json"),
                   IOTimeout="30s", BulkTimeout="30m")
+    if args.trusted_dashboard_clients:
+        config["TrustedDashboardClients"]=args.trusted_dashboard_clients
     if tls:
         for source,name in [(args.cert,"server.pem"),(args.key,"server.key"),(args.ca,"ca.pem")]:
             shutil.copyfile(Path(source).resolve(strict=True), root/"private"/name)
@@ -212,6 +214,10 @@ def worker(args):
                 AdminToken=secrets.token_hex(32), UUIDs=args.gpu, Origins=origins,
                 ProbeTimeout="60s", RequestTimeout="30s", BulkTimeout="30m",
                 HeartbeatInterval="2s", PollInterval="2s")
+    if args.trusted_local_browser:
+        config["TrustedLocalBrowser"]=True
+    if args.simulation_gui:
+        config["SimulationGUI"]=True
     if enrolled:
         config.update(enrolled)
     write_json(root/"worker.json",config)
@@ -281,12 +287,12 @@ def main():
     def cmd(name,func):
         p=sub.add_parser(name);p.set_defaults(func=func);p.add_argument("--root",required=True,type=Path);return p
     p=cmd("origin",origin);p.add_argument("--engine",required=True);p.add_argument("--listen",default="127.0.0.1:35460")
-    p.add_argument("--worker",action="append",required=True);p.add_argument("--cert");p.add_argument("--key");p.add_argument("--ca")
+    p.add_argument("--worker",action="append",required=True);p.add_argument("--cert");p.add_argument("--key");p.add_argument("--ca");p.add_argument("--trusted-dashboard-clients")
     p=cmd("invite",invite);p.add_argument("--worker",required=True)
     p=cmd("worker",worker);p.add_argument("--engine",required=True);p.add_argument("--smi",default="nvidia-smi")
     p.add_argument("--listen",default="127.0.0.1:35461");p.add_argument("--gpu",action="append",required=True)
     p.add_argument("--invite",action="append",required=True);p.add_argument("--cgroup")
-    p.add_argument("--mode",choices=("standalone","managed"),default="standalone");p.add_argument("--enrollment")
+    p.add_argument("--mode",choices=("standalone","managed"),default="standalone");p.add_argument("--enrollment");p.add_argument("--trusted-local-browser",action="store_true");p.add_argument("--simulation-gui",action="store_true")
     p=cmd("submit",submit);p.add_argument("--name",required=True);p.add_argument("--steps",type=int,default=10)
     p=cmd("status",status);p.add_argument("--role",choices=("origin","worker"),required=True)
     cmd("verify",verify)
