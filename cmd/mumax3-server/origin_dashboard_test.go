@@ -2,12 +2,17 @@ package main
 
 import (
  "context"
+ "bytes"
+ "net/http/httptest"
+ "strings"
  "fmt"
  "os"
  "path/filepath"
  "testing"
 
  "github.com/mumax/3/cmd/mumax3-server/internal/origingrant"
+ "github.com/mumax/3/cmd/mumax3-server/internal/attemptfs"
+ "github.com/mumax/3/cmd/mumax3-server/internal/browseraccess"
 )
 
 func TestHistoryProjectionRetainsJobsAndPages(t *testing.T){
@@ -41,4 +46,44 @@ func TestHistoryProjectionRetainsJobsAndPages(t *testing.T){
  if e!=nil||len(state)!=1||state[0].State!=origingrant.Uncertain{t.Fatal(state,e)}
  ctx,cancel:=context.WithCancel(context.Background());cancel()
  if _,e=collectHistory(ctx,root,l);e==nil{t.Fatal("cancelled history accepted")}
+}
+
+func TestTrustedDashboardDoesNotConferOriginAuthority(t *testing.T){
+ root:=t.TempDir()
+ l,e:=origingrant.Initialize(filepath.Join(t.TempDir(),"origin.db"),root);if e!=nil{t.Fatal(e)}
+ defer l.Close()
+ admin,worker:=strings.Repeat("a",64),strings.Repeat("b",64)
+ access,e:=browseraccess.New("127.0.0.1/32");if e!=nil{t.Fatal(e)}
+ previous:=thisAddr;thisAddr="127.0.0.1:12345";defer func(){thisAddr=previous}()
+ origin:="http://"+thisAddr
+ p:=&protectedOrigin{ledger:l,creds:originCredentials{Admin:admin,Workers:map[string]string{"fixture":worker}},files:attemptfs.Store{InputRoot:root},dashboardAccess:access}
+ call:=func(method,path,cap,bearer,remote,requestOrigin string,want int)string{
+  t.Helper()
+  r:=httptest.NewRequest(method,origin+path,bytes.NewBufferString(`{"After":"","Limit":10}`))
+  r.RemoteAddr=remote;r.Header.Set("Content-Type","application/json")
+  if cap!=""{r.Header.Set(browseraccess.Header,cap)}
+  if bearer!=""{r.Header.Set("Authorization","Bearer "+bearer)}
+  if requestOrigin!=""{r.Header.Set("Origin",requestOrigin)}
+  w:=httptest.NewRecorder();p.ServeHTTP(w,r)
+  if w.Code!=want{t.Fatal(path,w.Code,want,w.Body.String())}
+  if strings.Contains(w.Body.String(),admin)||strings.Contains(w.Body.String(),worker){t.Fatal("persistent secret disclosed")}
+  return w.Body.String()
+ }
+ local,other:="127.0.0.1:4567","192.0.2.1:4567"
+ html:=call("GET","/dashboard","","",local,"",200)
+ marker:="name=\"gmag-browser-access\" content=\""
+ _,part,ok:=strings.Cut(html,marker);if !ok{t.Fatal("missing trusted capability")}
+ cap,_,ok:=strings.Cut(part,"\"");if !ok||len(cap)!=64{t.Fatal("invalid capability")}
+ if strings.Contains(call("GET","/dashboard","","",other,"",200),cap){t.Fatal("disclosed to untrusted client")}
+ history:="/gmag/v1/dashboard-history"
+ call("POST",history,"","",local,origin,401)
+ call("POST",history,cap,"",local,"",401)
+ call("POST",history,cap,"",local,"http://evil.example",403)
+ call("POST",history,cap,"",other,origin,401)
+ call("POST",history,cap,worker,local,origin,403)
+ call("POST",history,cap,"",local,origin,200)
+ call("POST",history,"",admin,other,"",200)
+ for _,route:=range []string{"/gmag/v1/status","/gmag/v1/grant","/gmag/v1/reload","/gmag/v1/file","/gmag/v1/publish","/gmag/v1/verify-publication"}{
+  call("POST",route,cap,"",local,origin,401)
+ }
 }
