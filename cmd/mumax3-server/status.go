@@ -5,6 +5,8 @@ package main
 import (
 	"html/template"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -43,17 +45,26 @@ func (*status) Processes() map[string]*Process { return Processes }
 func (*status) Users() map[string]*User        { return Users }
 func (*status) NextUser() string               { return nextUser() }
 func (*status) Peers() map[string]*Peer        { return peers }
-func (*status) FS(a string) string             { return FS(a) }
+func (*status) FS(a string) string             { return browserFileURL(a) }
+
+// Only browser links are normalized; job IDs and RPC paths remain unchanged.
+func browserFileURL(id string) string {
+	u := url.URL{Scheme: "http", Host: JobHost(id), Path: "/fs/" + strings.ReplaceAll(LocalPath(id), "\\", "/")}
+	return u.String()
+}
+
+func (j *Job) FileURL() string { return browserFileURL(j.ID) }
+func (j *Job) OutputFileURL() string { return browserFileURL(j.Output) }
 
 const templText = `
 
 {{define "Job"}}
 <tr class={{.Status}}>
-		<td class={{.Status}}> [<a class={{.Status}} href="http://{{.FS .ID}}">{{.LocalPath}}</a>] </td>
-		<td class={{.Status}}> [{{with .Output}}<a href="http://{{$.FS $.Output}}">.out</a>{{end}}] </td>
+		<td class={{.Status}}> [<a class={{.Status}} href="{{.FileURL}}">{{.LocalPath}}</a>] </td>
+		<td class={{.Status}}> [{{with .Output}}<a href="{{$.OutputFileURL}}">.out</a>{{end}}] </td>
 		<td class={{.Status}}> [{{with .Output}}<a onclick='doEvent("rm", "{{$.ID}}")'>rm</a>{{end}}]</td>
 		<td class={{.Status}}> [{{with .Host}}<a href="http://{{.}}">{{.}}</a>{{end}}] </td>
-		<td class={{.Status}}> [{{with .ExitStatus}}{{if eq . "0"}} OK {{else}}<a class={{$.Status}} href="http://{{$.FS $.Output}}stdout.txt">FAIL</a>{{end}}{{end}}] </td>
+		<td class={{.Status}}> [{{with .ExitStatus}}{{if eq . "0"}} OK {{else}}<a class={{$.Status}} href="{{$.OutputFileURL}}stdout.txt">FAIL</a>{{end}}{{end}}] </td>
 		<td class={{.Status}}> [{{with .Output}}{{$.Duration}}{{end}}{{with .RequeCount}} {{.}}x re-queued{{end}}{{with .Error}} {{.}}{{end}}] </td>
 </tr>
 {{end}}
@@ -150,7 +161,7 @@ setTimeout(refreshPage, 60000);
 		<table>
 			{{range $k,$v := .Processes}}
 				<tr>
-					<td> [<a href="http://{{$.FS $k}}">{{$k}}</a>] </td>
+					<td> [<a href="{{$.FS $k}}">{{$k}}</a>] </td>
 					<td> [{{$v.Duration}}]</td> 
 					<td> [<a href="http://{{$v.GUI}}">GUI</a>]</td> 
 					<td> <button onclick='doEvent("Kill", "{{$k}}")'>kill</button> </td>
