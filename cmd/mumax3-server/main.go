@@ -76,6 +76,9 @@ func main() {
 	http.HandleFunc("/", HandleStatus)
 	httpfs.RegisterHandlers()
 
+	// Bind the canonical listener before starting discovery and computation.
+	listener, err := net.Listen("tcp", thisAddr)
+	Fatal(err)
 	// Listen and serve on all interfaces
 	go func() {
 		log.Println("serving at", thisAddr)
@@ -104,10 +107,10 @@ func main() {
 
 		// only on thisAddr, this server's unique address,
 		// we HAVE to be listening.
-		Fatal(http.ListenAndServe(thisAddr, nil))
+		Fatal(http.Serve(listener, nil))
 	}()
 
-	ProbePeer(thisAddr) // make sure we have ourself as peer
+	AddPeer(thisAddr) // the canonical listener is bound; local membership needs no RPC
 	go FindPeers(IPs, MinPort, MaxPort)
 	go RunComputeService()
 	go LoopWatchdog()
