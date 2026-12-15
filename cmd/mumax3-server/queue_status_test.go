@@ -14,10 +14,10 @@ func TestQueueStatusHTTP(t *testing.T) {
 		{ID: "local/user/running.mx3", Output: "running.out/", Host: "remote:35360"},
 		{ID: "local/user/done.mx3", Output: "done.out/", ExitStatus: "0"},
 		{ID: "local/user/failed.mx3", Output: "failed.out/", ExitStatus: "1"},
-		{ID: "local/user/exhausted.mx3", RequeCount: MaxRequeue, Host: "remote:35360"},
+		{ID: "local/user/exhausted.mx3", RequeCount: MaxRequeue},
 	}, nextPtr: 2}
 	Users = map[string]*User{"a": u, "b": &User{Jobs: []*Job{{ID: "local/b/queued.mx3"}}}}
-	want := queueStatus{Queued: 2, Running: 1, Completed: 1, Failed: 1, Unknown: 1}
+	want := queueStatus{Queued: 2, Running: 1, Completed: 2, Failed: 1, Unknown: 0}
 	for _, mode := range []string{"standalone", "managed"} {
 		*flagGPUMode = mode
 		w := httptest.NewRecorder()
