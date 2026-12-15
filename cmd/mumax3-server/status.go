@@ -165,9 +165,11 @@ async function performAction(url,options){
 function doEvent(method,arg){
   return performAction("/do/"+method+"/"+encodeURIComponent(arg));
 }
+{{if .ManualGPUControl}}
 function setGPU(button){
   return performAction("/gpu-control/manual",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({uuid:button.dataset.uuid,enabled:button.dataset.enabled==="true"})});
 }
+{{end}}
 document.addEventListener("input",e=>{const g=e.target.closest(".job-user");if(g&&e.target.matches(".job-search,.job-filter,.job-sort"))applyJobView(g);});
 document.addEventListener("change",e=>{const g=e.target.closest(".job-user");if(g&&e.target.matches(".job-filter,.job-sort"))applyJobView(g);});
 document.addEventListener("DOMContentLoaded",()=>{
