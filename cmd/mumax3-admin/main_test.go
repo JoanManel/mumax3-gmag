@@ -65,3 +65,26 @@ func TestNoRedirectOrFalsePositive(t *testing.T) {
  i.poll(context.Background(),client(time.Second),[]string{strings.TrimPrefix(srv.URL,"http://")})
  if len(i.snapshot().Nodes)!=0 {t.Fatal("unrecognized node added")}
 }
+
+func TestResolveName(t *testing.T) {
+ ctx:=context.Background()
+ addr:="192.0.2.10:35360"
+ got:=resolveName(ctx,addr,func(_ context.Context,ip string)([]string,error){
+  if ip!="192.0.2.10" {t.Fatalf("unexpected address %s",ip)}
+  return []string{"compute.example."},nil
+ })
+ if got!="compute.example" {t.Fatalf("name %q",got)}
+ got=resolveName(ctx,addr,func(_ context.Context,_ string)([]string,error){return nil,nil})
+ if got!="" {t.Fatalf("unresolved name %q",got)}
+}
+func TestDashboardNames(t *testing.T) {
+ i:=&inventory{nodes:map[string]node{
+  "192.0.2.1:35360":{Address:"192.0.2.1:35360",Name:"compute.example"},
+  "192.0.2.2:35360":{Address:"192.0.2.2:35360"},
+ }}
+ rr:=httptest.NewRecorder()
+ handler(i,"192.0.2.1-2","35360").ServeHTTP(rr,httptest.NewRequest("GET","/",nil))
+ for _,want:=range []string{"compute.example","192.0.2.1:35360","192.0.2.2:35360","</html>"} {
+  if !strings.Contains(rr.Body.String(),want) {t.Fatalf("missing %q",want)}
+ }
+}
