@@ -1,0 +1,11 @@
+{
+  "note": "Reference only; the server accepts CLI arguments, not this JSON file.",
+  "mode": "standalone",
+  "gpu_uuids": [
+    "GPU-REPLACE-WITH-FULL-UUID"
+  ],
+  "exec": "mumax3",
+  "listen": ":35360",
+  "scan": "127.0.0.1",
+  "ports": "35360"
+}

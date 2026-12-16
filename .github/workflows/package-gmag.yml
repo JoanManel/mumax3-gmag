@@ -1,0 +1,134 @@
+name: Build GMAG installation packages
+on:
+  push:
+    branches: ['release/gmag-rc2']
+    paths: ['cmd/mumax3-server/**', 'packaging/**', 'docs/**', 'gmag/docs/**', 'examples/server-test/**', 'README.md', 'CHANGELOG.md', 'SECURITY.md', '.github/workflows/package-gmag.yml']
+  workflow_dispatch:
+concurrency:
+  group: release-gmag-rc2
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: windows
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: '0'
+      GOARCH: amd64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.4'
+          cache: false
+      - run: go test -count=1 ./cmd/mumax3-server
+      - name: Race test Linux
+        if: matrix.target == 'linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./cmd/mumax3-server
+      - name: Build and package Linux
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=mumax3-server-gmag-v0.1.0-rc2-linux-amd64
+          mkdir -p "$name" dist
+          go build -trimpath -o "$name/mumax3-server-gmag" ./cmd/mumax3-server
+          "$name/mumax3-server-gmag" -h
+          cp packaging/{install.sh,uninstall.sh,README.md,config.example.json} "$name/"
+          cp -r examples/server-test "$name/"
+          cp LICENSE SECURITY.md CHANGELOG.md "$name/"
+          mkdir -p "$name/docs" "$name/gmag/docs"
+          cp docs/{service-deployment,queue-status-api}.md "$name/docs/"
+          cp gmag/docs/minimal-extension.md "$name/gmag/docs/"
+          printf '%s\n' "$GITHUB_SHA" > "$name/COMMIT"
+          chmod +x "$name/"*.sh
+          (cd "$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          bash "$name/install.sh" "$RUNNER_TEMP/gmag-install-test"
+          test -x "$RUNNER_TEMP/gmag-install-test/mumax3-server-gmag"
+          bash "$name/uninstall.sh" "$RUNNER_TEMP/gmag-install-test"
+          tar -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+      - name: Build and package Windows
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = 'mumax3-server-gmag-v0.1.0-rc2-windows-amd64'
+          New-Item -ItemType Directory $name,dist | Out-Null
+          go build -trimpath -o "$name/mumax3-server-gmag.exe" ./cmd/mumax3-server
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          & "./$name/mumax3-server-gmag.exe" -h
+          if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
+          Copy-Item packaging/install.ps1,packaging/uninstall.ps1,packaging/README.md,packaging/config.example.json,LICENSE $name
+          Copy-Item examples/server-test $name -Recurse
+          Copy-Item SECURITY.md,CHANGELOG.md $name
+          New-Item -ItemType Directory "$name/docs","$name/gmag/docs" -Force | Out-Null
+          Copy-Item docs/service-deployment.md,docs/queue-status-api.md "$name/docs/"
+          Copy-Item gmag/docs/minimal-extension.md "$name/gmag/docs/"
+          $env:GITHUB_SHA | Set-Content "$name/COMMIT" -Encoding ascii
+          $root = (Resolve-Path $name).Path
+          Get-ChildItem $root -File -Recurse | Sort-Object FullName | ForEach-Object {
+            $rel = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+            "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $rel"
+          } | Set-Content "$name/SHA256SUMS" -Encoding ascii
+          $dest = Join-Path $env:RUNNER_TEMP 'gmag-install-test'
+          & "./$name/install.ps1" -Destination $dest
+          if (!(Test-Path "$dest/mumax3-server-gmag.exe")) { throw 'Install failed' }
+          & "./$name/uninstall.ps1" -Destination $dest
+          Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
+          "$( (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant() )  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mumax3-server-gmag-v0.1.0-rc2-${{ matrix.target }}-amd64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+  publish-prerelease:
+    needs: package
+    if: github.ref == 'refs/heads/release/gmag-rc2'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mumax3-server-gmag-v0.1.0-rc2-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c mumax3-server-gmag-v0.1.0-rc2-linux-amd64.tar.gz.sha256
+          sha256sum -c mumax3-server-gmag-v0.1.0-rc2-windows-amd64.zip.sha256
+      - name: Publish immutable candidate assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v0.1.0-rc2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v0.1.0-rc2 \
+            release-assets/mumax3-server-gmag-v0.1.0-rc2-linux-amd64.tar.gz \
+            release-assets/mumax3-server-gmag-v0.1.0-rc2-linux-amd64.tar.gz.sha256 \
+            release-assets/mumax3-server-gmag-v0.1.0-rc2-windows-amd64.zip \
+            release-assets/mumax3-server-gmag-v0.1.0-rc2-windows-amd64.zip.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "MuMax-server GMAG v0.1.0-rc2" \
+            --notes-file docs/release-notes-v0.1.0-rc2.md

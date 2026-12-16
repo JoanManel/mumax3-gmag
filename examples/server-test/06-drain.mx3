@@ -1,0 +1,12 @@
+// GMAG server smoke test: 06-drain
+SetGridSize(128, 128, 4)
+SetCellSize(5e-9, 5e-9, 5e-9)
+Msat = 800e3
+Aex = 13e-12
+alpha = 0.01
+m = uniform(1, 0.1, 0.05)
+B_ext = vector(0.02, 0, 0.01)
+TableAutoSave(1.4999999999999998e-9)
+run(3e-8)
+tablesave()
+save(m)

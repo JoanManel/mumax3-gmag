@@ -52,6 +52,7 @@ const GUI_PORT = 35367 // base port number for GUI (to be incremented by GPU num
 
 func main() {
 	flag.Parse()
+	if err := validateGPUMode(); err != nil { log.Fatal(err) }
 
 	IPs = parseIPs()
 	MinPort, MaxPort = parsePorts()
@@ -60,14 +61,25 @@ func main() {
 	var err error
 	thisHost, _, err = net.SplitHostPort(thisAddr)
 	util.FatalErr(err)
-	DetectMumax()
-	DetectGPUs()
+	if err := configureGPUVisibility(); err != nil { log.Fatal(err) }
+	if len(gpuUUIDs) == 0 {
+		DetectMumax()
+		DetectGPUs()
+	}
+	gpuPermissions.init(len(GPUs), len(gpuUUIDs) == 0)
 	LoadJobs()
 
+	http.HandleFunc("/queue/status", queueStatusHTTP)
+	http.HandleFunc("/gpu-control/status", gpuStatusHTTP)
+	http.HandleFunc("/gpu-control/permission", gpuPermissionHTTP)
+	http.HandleFunc("/gpu-control/manual", gpuManualHTTP)
 	http.HandleFunc("/do/", HandleRPC)
 	http.HandleFunc("/", HandleStatus)
 	httpfs.RegisterHandlers()
 
+	// Bind the canonical listener before starting discovery and computation.
+	listener, err := net.Listen("tcp", thisAddr)
+	Fatal(err)
 	// Listen and serve on all interfaces
 	go func() {
 		log.Println("serving at", thisAddr)
@@ -96,10 +108,10 @@ func main() {
 
 		// only on thisAddr, this server's unique address,
 		// we HAVE to be listening.
-		Fatal(http.ListenAndServe(thisAddr, nil))
+		Fatal(http.Serve(listener, nil))
 	}()
 
-	ProbePeer(thisAddr) // make sure we have ourself as peer
+	AddPeer(thisAddr) // the canonical listener is bound; local membership needs no RPC
 	go FindPeers(IPs, MinPort, MaxPort)
 	go RunComputeService()
 	go LoopWatchdog()

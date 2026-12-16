@@ -1,0 +1,12 @@
+// GMAG server smoke test: 02-precession
+SetGridSize(32, 32, 1)
+SetCellSize(5e-9, 5e-9, 5e-9)
+Msat = 800e3
+Aex = 13e-12
+alpha = 0.05
+m = uniform(1, 0.1, 0.05)
+B_ext = vector(0.01, 0, 0.01)
+TableAutoSave(5e-11)
+run(1e-9)
+tablesave()
+save(m)
