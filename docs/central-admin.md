@@ -158,3 +158,59 @@ Legacy distributed HTTP and filesystem/RPC routes are intentionally not
 changed by this feature; they are not secured by the new TLS port. Keep
 them inside the trusted compute network. Rotate certificates and update
 the client pin before certificate expiry; there is no automatic PKI manager.
+
+## Persistent administrator configuration
+
+`mumax3-admin -config /path/to/admin.json` reads an optional JSON file
+with keys `scan`, `ports`, `listen`, `refresh`, `discovery`, `timeout`,
+`control_port`, `control_ca`, `control_cert`, and `control_key`.
+Explicit CLI flags override file values. Relative certificate paths in the
+JSON file are relative to that file's directory. Keep credentials outside
+source control. Omit all three control certificate settings for read-only mode.
+
+Example:
+
+```json
+{
+  "scan": "192.0.2.1-20",
+  "ports": "35360",
+  "listen": "127.0.0.1:35362",
+  "control_port": 35363,
+  "control_ca": "certificates/ca.pem",
+  "control_cert": "certificates/admin.pem",
+  "control_key": "certificates/admin.key"
+}
+```
+
+## Built-in certificate provisioning
+
+The administrator executable can generate certificates locally with no
+OpenSSL dependency. Run outside a source checkout, using a secure directory
+with restricted permissions. The parent directory must exist and each
+output directory must be new (the commands refuse to overwrite keys).
+
+```sh
+mumax3-admin pki init -dir ca
+mumax3-admin pki issue -ca-dir ca -out admin-current -role admin
+mumax3-admin pki issue -ca-dir ca -out node-current -role node -ip 192.0.2.10
+```
+
+The example IP is reserved for documentation. Issue one distinct node
+certificate per compute server using its real scanned IP. The admin
+directory contains `admin.pem`, `admin.key`, and `ca.pem`;
+the node directory contains `node.pem`, `node.key`, and `ca.pem`.
+No leaf output contains the CA private key. The administrator's fingerprint
+is printed after issuance; use it for the node's client-certificate pin.
+On Windows restrict the generated private keys with filesystem ACLs;
+Unix-style file modes alone do not guarantee Windows access restrictions.
+
+CA default validity is five years; leaf default validity is 90 days.
+The issue command accepts `-days` (maximum 365). Renew by issuing
+to a new directory using the same CA, then switch configuration after
+draining and stopping the affected service. A new admin certificate
+requires updating the pinned fingerprint in all remotely managed nodes
+before they will accept it. Keep the old credentials secure until the
+transition is complete, then retire them. No automatic certificate
+distribution, renewal, revocation service or live authority switching
+is provided. A compromised CA requires replacing the trust root and
+reissuing credentials.

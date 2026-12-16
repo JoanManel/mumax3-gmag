@@ -10,6 +10,7 @@ import (
  "log"
  "net"
  "net/http"
+ "os"
  "sort"
  "strconv"
  "strings"
@@ -264,6 +265,8 @@ func handler(i *inventory,scan,ports string) http.Handler {
  })
 }
 func main() {
+ if len(os.Args)>1 && os.Args[1]=="pki" {if err:=runPKI(os.Args[2:],os.Stdout);err!=nil {log.Fatal(err)};return}
+ config:=flag.String("config","","optional JSON configuration file")
  scan:=flag.String("scan","","IPv4 address range(s), required")
  ports:=flag.String("ports","35360","port or inclusive range")
  listen:=flag.String("l","127.0.0.1:35362","dashboard listen address (trusted network only)")
@@ -275,6 +278,8 @@ func main() {
  controlCert:=flag.String("control-cert","","administrator client certificate PEM")
  controlKey:=flag.String("control-key","","administrator client private key PEM")
  flag.Parse()
+ if flag.NArg()!=0 {log.Fatal("unexpected positional argument")}
+ if *config!="" {if err:=applyConfig(flag.CommandLine,*config);err!=nil {log.Fatal(err)}}
  addresses,e:=targets(*scan,*ports);if e!=nil {log.Fatal(e)}
  if *refresh<time.Second || *discovery<*refresh || *timeout<=0 || *timeout>30*time.Second {log.Fatal("invalid polling intervals or timeout")}
  remote,e:=newRemoteClient(*controlCA,*controlCert,*controlKey,*controlPort,*timeout)
