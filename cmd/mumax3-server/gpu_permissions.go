@@ -35,6 +35,10 @@ func (p *permissionTable) set(i int, enabled bool) bool {
 	p.slots[i].Enabled=enabled
 	return true
 }
+func (p *permissionTable) setAll(enabled bool) {
+ p.mu.Lock(); defer p.mu.Unlock()
+ for i := range p.slots { p.slots[i].Enabled = enabled }
+}
 func (p *permissionTable) begin(i int) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -95,3 +99,4 @@ func configureGPUVisibility() error {
 	if err==nil{MumaxVersion=strings.SplitN(string(out),"\n",2)[0]}
 	return nil
 }
+

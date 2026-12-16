@@ -18,11 +18,13 @@ var flagGPUMode = flag.String("gpu-mode", "standalone", "GPU authorization mode:
 var managedGPUKey string
 
 func validateGPUMode() error {
+	if err := validateRemoteFlags(); err != nil { return err }
 	switch *flagGPUMode {
 	case "standalone":
 		return nil
 	case "managed":
 		if *flagGPUUUIDs == "" { return fmt.Errorf("managed mode requires -gpu-uuids") }
+		if *flagGPUAuthority == "remote" { return nil }
 		managedGPUKey = os.Getenv("GMAG_GPU_CONTROL_TOKEN")
 		if len(managedGPUKey) < 32 || strings.ContainsAny(managedGPUKey," \r\n\t") {
 			return fmt.Errorf("managed mode requires GMAG_GPU_CONTROL_TOKEN (at least 32 characters, no whitespace)")
@@ -82,7 +84,7 @@ func gpuManualHTTP(w http.ResponseWriter,r *http.Request) {
 	applyGPUPermission(w,r)
 }
 func gpuPermissionHTTP(w http.ResponseWriter,r *http.Request) {
-	if *flagGPUMode != "managed" { http.Error(w,"external GPU control disabled",403); return }
+	if *flagGPUMode != "managed" || *flagGPUAuthority != "local" { http.Error(w,"external GPU control disabled",403); return }
 	if !localGPURequest(r) || r.Header.Get("Origin") != "" || managedGPUKey == "" ||
 		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")),[]byte("Bearer "+managedGPUKey)) != 1 {
 		http.Error(w,"managed GPU control requires authenticated local agent",403); return
@@ -92,6 +94,10 @@ func gpuPermissionHTTP(w http.ResponseWriter,r *http.Request) {
 func applyGPUPermission(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodPost{w.Header().Set("Allow","POST");http.Error(w,"POST required",405);return}
 	if !localGPURequest(r){http.Error(w,"GPU control requires a local browser or local agent",403);return}
+	applyPermissionJSON(w,r)
+}
+func applyPermissionJSON(w http.ResponseWriter,r *http.Request) {
+	if r.Method!=http.MethodPost{w.Header().Set("Allow","POST");http.Error(w,"POST required",405);return}
 	media,_,err:=mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err!=nil || media!="application/json"{http.Error(w,"JSON required",415);return}
 	var req struct { UUID string `json:"uuid"`; Enabled *bool `json:"enabled"` }
@@ -106,3 +112,4 @@ func applyGPUPermission(w http.ResponseWriter,r *http.Request) {
 	}
 	http.Error(w,"unknown configured GPU",404)
 }
+
