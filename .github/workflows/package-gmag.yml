@@ -1,5 +1,8 @@
 name: Build GMAG installation packages
 on:
+  push:
+    branches: ['docs/rc2-publication', 'gmag/rc2']
+    paths: ['cmd/mumax3-server/**', 'packaging/**', 'docs/**', 'gmag/docs/**', 'examples/server-test/**', 'README.md', 'CHANGELOG.md', 'SECURITY.md', '.github/workflows/package-gmag.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +25,12 @@ jobs:
         with:
           go-version: '1.22.4'
           cache: false
-      - run: go test ./cmd/mumax3-server
+      - run: go test -count=1 ./cmd/mumax3-server
+      - name: Race test Linux
+        if: matrix.target == 'linux'
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./cmd/mumax3-server
       - name: Build and package Linux
         if: matrix.target == 'linux'
         shell: bash
@@ -34,7 +42,11 @@ jobs:
           "$name/mumax3-server-gmag" -h
           cp packaging/{install.sh,uninstall.sh,README.md,config.example.json} "$name/"
           cp -r examples/server-test "$name/"
-          cp LICENSE "$name/" 
+          cp LICENSE SECURITY.md CHANGELOG.md "$name/"
+          mkdir -p "$name/docs" "$name/gmag/docs"
+          cp docs/{service-deployment,queue-status-api}.md "$name/docs/"
+          cp gmag/docs/minimal-extension.md "$name/gmag/docs/"
+          printf '%s\n' "$GITHUB_SHA" > "$name/COMMIT"
           chmod +x "$name/"*.sh
           (cd "$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           bash "$name/install.sh" "$RUNNER_TEMP/gmag-install-test"
@@ -55,6 +67,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
           Copy-Item packaging/install.ps1,packaging/uninstall.ps1,packaging/README.md,packaging/config.example.json,LICENSE $name
           Copy-Item examples/server-test $name -Recurse
+          Copy-Item SECURITY.md,CHANGELOG.md $name
+          New-Item -ItemType Directory "$name/docs","$name/gmag/docs" -Force | Out-Null
+          Copy-Item docs/service-deployment.md,docs/queue-status-api.md "$name/docs/"
+          Copy-Item gmag/docs/minimal-extension.md "$name/gmag/docs/"
+          $env:GITHUB_SHA | Set-Content "$name/COMMIT" -Encoding ascii
           $root = (Resolve-Path $name).Path
           Get-ChildItem $root -File -Recurse | Sort-Object FullName | ForEach-Object {
             $rel = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
