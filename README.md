@@ -1,6 +1,69 @@
-<!-- markdownlint-disable MD033 -->
+# MuMax-server GMAG
 
-# mumax³
+A small extension of the upstream [MuMax3](https://github.com/mumax/3)
+distributed simulation server for research labs that share NVIDIA GPUs
+between micromagnetic simulations and other applications.
+
+**Current candidate: v0.1.0-rc2** (branch `gmag/rc2`). The simulator,
+CUDA libraries and driver are obtained separately; the fork builds a
+distinct server executable, `mumax3-server-gmag` (Windows: `.exe`).
+It does not replace the official simulator or server executable.
+
+## Features
+
+- Select physical GPU UUIDs and independently authorize each GPU.
+- Withdraw permission without interrupting an already admitted simulation.
+- Standalone mode: local browser authorization controls.
+- Managed mode: authenticated loopback API for an external resource agent.
+- Compact monitoring page, automatic refresh, individual user job filters,
+  sorting, corrected Windows file links and immediate local peer display.
+- Read-only local queue summary for external coordination.
+
+The original distributed scheduler, peer protocol, file service, job layout and
+numerical engine are retained. The candidate does not implement job priorities,
+global GPU allocation, physical release certification or persistent GPU permissions.
+Physical and multi-host validation are deployment-specific.
+
+## Quick start
+
+Obtain the official MuMax3 executable and a compatible NVIDIA driver first.
+Build only the server using Go (no CUDA toolkit or C compiler needed for this
+server-only build):
+
+```sh
+git clone --branch gmag/rc2 https://github.com/JoanManel/mumax3-gmag.git
+cd mumax3-gmag
+CGO_ENABLED=0 go test ./cmd/mumax3-server
+CGO_ENABLED=0 go build -trimpath -o mumax3-server-gmag ./cmd/mumax3-server
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o mumax3-server-gmag.exe ./cmd/mumax3-server
+```
+
+Use a dedicated test working directory and a free port; do not share the
+production job root with a running official server. GPU UUIDs are obtained
+with `nvidia-smi --query-gpu=index,name,uuid --format=csv`.
+Explicit UUID mode starts with all listed GPUs disabled.
+
+- [Installation and smoke test](packaging/README.md)
+- [Service deployment on Windows and Linux](docs/service-deployment.md)
+- [GPU authorization semantics and API](gmag/docs/minimal-extension.md)
+- [Queue telemetry API](docs/queue-status-api.md)
+- [Example simulations](examples/server-test/README.md)
+- [Security and deployment limitations](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+
+**Security:** the legacy distributed service is intended for a trusted private
+network. Do not expose it directly to the Internet. The new GPU authorization
+API does not authenticate or encrypt the upstream RPC or file service.
+The server may listen on additional interfaces; enforce network restrictions
+with the host firewall.
+
+The existing upstream license, references and original MuMax3 documentation
+are retained below. This is an independent fork, not an official upstream release.
+
+---
+
+## Upstream MuMax3 documentation
+
 
 **GPU-accelerated micromagnetism.**
 
