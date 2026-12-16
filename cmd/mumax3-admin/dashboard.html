@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="5">
+<title>MuMax Admin</title>
+<style>
+:root{color-scheme:light dark;font:14px system-ui,sans-serif;--line:#8595a54a;--muted:#758494}
+body{max-width:1180px;margin:0 auto;padding:18px}h1{font-size:23px;margin:0}header,.summary,.nodehead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small,.muted{color:var(--muted)}.summary{margin:16px 0}.metric{border:1px solid var(--line);border-radius:8px;flex:1;min-width:110px;padding:10px 12px}.metric strong{display:block;font-size:23px}
+.node{border:1px solid var(--line);border-radius:8px;margin:10px 0;overflow:hidden}.nodehead{padding:9px 12px;background:#8595a512}.nodehead a{font-weight:600}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:7px 12px;border-top:1px solid var(--line)}th{font-size:12px;color:var(--muted)}td code{font-size:12px;overflow-wrap:anywhere}
+.good{color:#16834d}.warn{color:#b46b13}.bad{color:#c84a4a}.note{padding:9px 12px;margin:0}.scroll{overflow-x:auto}a{color:inherit}footer{margin-top:16px}
+</style></head><body>
+<header><h1>MuMax Admin</h1><span>Read-only monitoring</span></header>
+<p class="muted">Scan: {{.Scan}} · Ports: {{.Ports}} · {{if .Updated.IsZero}}Initial scan in progress{{else}}Last poll: {{.Updated.Format "2006-01-02 15:04:05 UTC"}}{{end}}</p>
+<div class="summary">
+<div class="metric"><small>Fully reporting nodes</small><strong>{{.Online}} / {{len .Nodes}}</strong></div>
+<div class="metric"><small>Reported GPUs</small><strong>{{.GPUCount}}</strong><small>{{.GPUCoverage}} nodes reporting</small></div>
+<div class="metric"><small>Enabled / busy</small><strong>{{.Enabled}} / {{.Busy}}</strong></div>
+<div class="metric"><small>Queued jobs (reported)</small><strong>{{.Queued}}</strong><small>{{.QueueCoverage}} nodes reporting</small></div>
+</div>
+{{range .Nodes}}
+<section class="node">
+<div class="nodehead"><a href="http://{{.Address}}/">{{.Address}}</a>
+{{if eq .State "Online"}}<span class="good">Online</span>{{else if eq .State "Partial"}}<span class="warn">Partial</span>{{else}}<span class="bad">Unavailable</span>{{end}}
+{{if .Queue}}<span>Queued: <b>{{.Queue.Queued}}</b> · Running: {{.Queue.Running}} · Finished: {{.Queue.Completed}} · Failed: {{.Queue.Failed}} · Unknown: {{.Queue.Unknown}}</span>{{else}}<span class="muted">Queue unavailable</span>{{end}}
+</div>
+{{if .GPUs}}<div class="scroll"><table><thead><tr><th>GPU</th><th>UUID</th><th>Permission</th><th>Activity</th></tr></thead><tbody>
+{{range .GPUs}}<tr><td>{{.Slot}}</td><td><code>{{.UUID}}</code></td><td>{{if eq .Permission "Enabled"}}<span class="good">Enabled</span>{{else}}Disabled{{end}}</td><td>{{if eq .Activity "Draining"}}<span class="warn">Draining</span>{{else}}{{.Activity}}{{end}}</td></tr>{{else}}<tr><td colspan="4">No GPU UUIDs reported.</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="note muted">GPU status unavailable</p>{{end}}
+{{if ne .State "Online"}}<p class="note muted">Last successful response: {{.LastSeen.Format "2006-01-02 15:04:05 UTC"}}</p>{{end}}
+</section>
+{{else}}<p>No compatible nodes discovered yet.</p>{{end}}
+<footer><small>Queue counts belong to the owning node, including jobs running elsewhere. Busy indicates MuMax activity, not total physical GPU use. Missing telemetry is excluded from totals. <a href="/api/status">JSON status</a></small></footer>
+</body></html>
