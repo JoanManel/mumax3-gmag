@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 var wd = "" // working directory, see SetWD
@@ -110,6 +111,15 @@ func Put(URL string, p []byte) error {
 	}
 }
 
+// PutTimeout bounds metadata writes without changing simulation file I/O.
+func PutTimeout(URL string, p []byte, timeout time.Duration) error {
+ URL = addWorkDir(URL)
+ if !isRemote(URL) { return localPut(URL,p) }
+ client := &http.Client{Timeout: timeout}
+ _, err := doWithClient(client, PUT, URL,p,nil)
+ return err
+}
+
 func isRemote(URL string) bool {
 	return strings.HasPrefix(URL, "http://")
 }
@@ -173,10 +183,15 @@ func httpRemove(URL string) error {
 
 // do a http request.
 func do(a action, URL string, body []byte, query url.Values) (resp []byte, err error) {
-	u, err := url.Parse(URL)
-	u.Path = string(a) + path.Clean("/"+u.Path)
+	return doWithClient(http.DefaultClient,a,URL,body,query)
+}
+
+func doWithClient(client *http.Client, a action, URL string, body []byte, query url.Values) (resp []byte, err error) {
+ u, err := url.Parse(URL)
+ if err != nil { return nil, err }
+ u.Path = string(a) + path.Clean("/"+u.Path)
 	u.RawQuery = query.Encode()
-	response, errR := http.Post(u.String(), "data", bytes.NewReader(body))
+	response, errR := client.Post(u.String(), "data", bytes.NewReader(body))
 	if errR != nil {
 		return nil, mkErr(a, URL, errR)
 	}
@@ -188,3 +203,4 @@ func do(a action, URL string, body []byte, query url.Values) (resp []byte, err e
 	err = mkErr(a, URL, err)
 	return
 }
+

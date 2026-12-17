@@ -62,18 +62,18 @@ func RunComputeService() {
 			continue
 		}
 		go func() {
-
+			var p *Process
 			defer func() {
 				// remove from "running" list
 				WLock()
-				delete(Processes, ID)
+				if p != nil && Processes[ID] == p { delete(Processes, ID) }
 				WUnlock()
 				// add GPU number back to idle stack
 				gpuPermissions.finish(gpu)
 				idle <- gpu
 			}()
 
-			p := NewProcess(ID, gpu, GUIAddr)
+			p = NewProcess(ID, gpu, GUIAddr)
 			if p == nil {
 				return
 			}
@@ -84,10 +84,8 @@ func RunComputeService() {
 
 			p.Run()
 
-			_, err := RPCCall(JobHost(ID), "UpdateJob", ID)
-			if err != nil {
-				log.Println(err)
-			}
+			reply, err := RPCCall(JobHost(ID), "UpdateJob", ID)
+			if err != nil || reply == "" { log.Println("UpdateJob failed", ID, reply, err) }
 
 		}()
 	}
@@ -119,6 +117,7 @@ func findJobForGPU(gpu int) string {
 	for _, addr := range p {
 		if gpu >= 0 && !gpuPermissions.begin(gpu) { return "" }
 		ID, _ := RPCCall(addr, "GiveJob", thisAddr)
+		ID = normalizeJobID(ID)
 		if gpu >= 0 && ID == "" { gpuPermissions.finish(gpu) }
 		if ID != "" {
 			return ID
@@ -135,15 +134,16 @@ func Kill(id string) string {
 	WLock() // modifies Cmd state
 	defer WUnlock()
 
-	job := Processes[id]
+	job := Processes[normalizeJobID(id)]
 	if job == nil {
 		return fmt.Sprintf("kill %v: job not running.", id)
 	}
-	job.Killed = true
+	if job.Cmd.Process == nil { return "job is starting" }
 	err := job.Cmd.Process.Kill()
 	if err != nil {
 		return err.Error()
 	}
+	job.Killed = true
 	return "" // OK
 }
 
@@ -166,23 +166,15 @@ func NewProcess(ID string, gpu int, webAddr string) *Process {
 	outDir := util.NoExt(inputURL) + ".out"
 	errMkdir := httpfs.Mkdir(outDir)
 	if errMkdir != nil {
-		SetJobError(ID, errMkdir)
-		log.Println("makeProcess", errMkdir)
-		j := JobByName(ID)
-		if j != nil {
-			j.Reque()
-		}
+		log.Println("makeProcess", ID, errMkdir) // leave the assignment uncertain
 		return nil
 	}
 
 	out, errD := httpfs.Create(outDir + "/stdout.txt")
 	if errD != nil {
-		SetJobError(ID, errD)
-		log.Println("makeProcess", errD)
-		j := JobByName(ID)
-		if j != nil {
-			j.Reque()
-		}
+		log.Println("makeProcess", ID, errD)
+		if err := httpfs.Put(outDir+"/exitstatus", []byte("1")); err != nil { log.Println(err) }
+		RPCCall(JobHost(ID), "UpdateJob", ID)
 		return nil
 	}
 	cmd.Stderr = out
@@ -191,69 +183,85 @@ func NewProcess(ID string, gpu int, webAddr string) *Process {
 	return &Process{ID: ID, Cmd: cmd, Start: time.Now(), Out: out, OutputURL: OutputDir(inputURL), GUI: webAddr}
 }
 
+// Positive evidence only: absence does not prove that a reserved attempt
+// has stopped (the request could still be in flight or the server restarted).
+func JobActivity(id string) string {
+ RLock()
+ defer RUnlock()
+ if Processes[normalizeJobID(id)] != nil { return "active" }
+ return "unknown"
+}
+
 func (p *Process) Run() {
+ log.Println("=> exec  ", p.Path, p.Args)
+ put := func(name, value string) bool {
+  if err := httpfs.PutTimeout(p.OutputURL+name, []byte(value), 5*time.Second); err != nil {
+   log.Println("job metadata", p.ID, name, err)
+   return false
+  }
+  return true
+ }
+ // Current origins provide a timezone-independent clock. Retain the old
+ // timestamp representation for an older origin during a rolling upgrade.
+ localStart := time.Now()
+ remoteStart, modern := askJobClock(p.Host())
+ if remoteStart.IsZero() { remoteStart = localStart }
+ offset := jobClockOffset(localStart, remoteStart)
+ format := time.UnixDate
+ if modern { format = time.RFC3339Nano }
+ stamp := func(t time.Time) string {
+  adjusted := t.Add(offset)
+  if modern { return adjusted.UTC().Format(format) }
+  return adjusted.In(remoteStart.Location()).Format(format)
+ }
+ put("host", thisAddr)
+ put("start", stamp(localStart))
+ put("alive", stamp(time.Now()))
 
-	log.Println("=> exec  ", p.Path, p.Args)
-
-	defer p.Out.Close()
-
-	httpfs.Put(p.OutputURL+"host", []byte(thisAddr))
-
-	startTime := AskTime(p.Host())
-	httpfs.Put(p.OutputURL+"start", []byte(startTime.Format(time.UnixDate)))
-
-	WLock()               // Cmd.Start() modifies state
-	err1 := p.Cmd.Start() // err?
-	WUnlock()
-	if err1 != nil {
-		SetJobError(p.ID, err1)
-	}
-
-	timeOffset := time.Now().Sub(startTime) // our clock is most likely out-of-sync with host
-	tick := time.NewTicker(KeepaliveInterval)
-
-	// need initial alive in case watchdog sniffs between start and first alive tick
-	httpfs.Put(p.OutputURL+"alive", []byte(time.Now().Add(timeOffset).Format(time.UnixDate)))
-	go func() {
-		for t := range tick.C {
-			httpfs.Put(p.OutputURL+"alive", []byte(t.Add(timeOffset).Format(time.UnixDate)))
-		}
-	}()
-
-	err2 := p.Cmd.Wait()
-	if err1 == nil && err2 != nil {
-		SetJobError(p.ID, err2)
-	}
-	tick.Stop()
-
-	status := -1
-
-	// TODO: determine proper status number
-	if err1 != nil || err2 != nil {
-		log.Println(p.Path, p.Args, err1, err2)
-		status = 1
-	} else {
-		status = 0
-	}
-
-	if p.Killed {
-		httpfs.Put(p.OutputURL+"killed", []byte(time.Now().Format(time.UnixDate)))
-	} else {
-		httpfs.Put(p.OutputURL+"exitstatus", []byte(fmt.Sprint(status)))
-	}
-
-	stopTime := AskTime(p.Host())
-	nanos := stopTime.Sub(startTime).Nanoseconds()
-	httpfs.Put(p.OutputURL+"duration", []byte(fmt.Sprint(nanos)))
-
-	if status == 0 {
-		ret, err := RPCCall(p.Host(), "AddFairShare", JobUser(p.ID)+"/"+fmt.Sprint(nanos/1e9))
-		if err != nil || ret != "" {
-			log.Println("***ERR: AddFairShare", JobUser(p.ID), ret, err)
-		}
-	}
-
-	return
+ WLock()
+ err1 := p.Cmd.Start()
+ WUnlock()
+ stop, done := make(chan struct{}), make(chan struct{})
+ go func() {
+  defer close(done)
+  tick := time.NewTicker(KeepaliveInterval)
+  defer tick.Stop()
+  for {
+   select {
+   case <-stop: return
+   case t := <-tick.C: put("alive", stamp(t))
+   }
+  }
+ }()
+ var err2 error
+ if err1 == nil { err2 = p.Cmd.Wait() }
+ close(stop)
+ <-done
+ nanos := time.Since(localStart).Nanoseconds()
+ WLock()
+ killed := p.Killed
+ WUnlock()
+ status := 0
+ if err1 != nil || err2 != nil {
+  log.Println(p.Path, p.Args, err1, err2)
+  status = 1
+ }
+ // Complete all output and metadata before publishing terminal evidence.
+ if err := p.Out.Close(); err != nil {
+  log.Println("close job output", p.ID, err)
+  return // fail closed; do not authorize a retry
+ }
+ if !put("duration", fmt.Sprint(nanos)) { return }
+ if killed {
+  if put("killed", stamp(time.Now())) { put("gmag-stopped", "1") }
+ } else {
+  put("exitstatus", fmt.Sprint(status))
+ }
+ if status == 0 && !killed {
+  ret, err := RPCCall(p.Host(), "AddFairShare", JobUser(p.ID)+"/"+fmt.Sprint(nanos/1e9))
+  if err != nil || ret != "" { log.Println("***ERR: AddFairShare", JobUser(p.ID), ret, err) }
+ }
+ log.Println("job process ended", p.ID, "status", status, "killed", killed)
 }
 
 func (p *Process) Duration() time.Duration { return Since(time.Now(), p.Start) }
@@ -300,7 +308,20 @@ func AskTime(host string) time.Time {
 	return parseTime(str)
 }
 
-func parseTime(str string) time.Time {
-	t, _ := time.Parse(time.UnixDate, str)
-	return t
+func WhatsTheTimeUTC(string) string { return time.Now().UTC().Format(time.RFC3339Nano) }
+
+func askJobClock(host string) (time.Time, bool) {
+ str, err := RPCCall(host, "WhatsTheTimeUTC", "")
+ if err == nil {
+  if t, e := time.Parse(time.RFC3339Nano, str); e == nil { return t, true }
+ }
+ return AskTime(host), false
 }
+
+func parseTime(str string) time.Time {
+ if t, err := time.Parse(time.RFC3339Nano, str); err == nil { return t }
+ t, _ := time.ParseInLocation(time.UnixDate, str, time.Local)
+ return t
+}
+
+func jobClockOffset(local, remote time.Time) time.Duration { return remote.Sub(local) }
