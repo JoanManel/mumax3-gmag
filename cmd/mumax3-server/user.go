@@ -1,6 +1,7 @@
 package main
 
-import "time"
+import "log"
+
 
 type User struct {
 	Jobs      []*Job
@@ -15,18 +16,20 @@ func NewUser() *User {
 // nextJob looks for the next free job in the list.
 // it does a tiny bit of linear search, starting from nextPtr.
 func (u *User) giveJob(node string) *Job {
-	index := u.nextJobPtr()
-	if index >= len(u.Jobs) {
-		return nil
+	for {
+		index := u.nextJobPtr()
+		if index >= len(u.Jobs) { return nil }
+		u.nextPtr++
+		j := u.Jobs[index]
+		j.Update() // recheck disk before admitting
+		if !j.IsQueued() { continue }
+		if err := j.reserve(node); err != nil {
+			log.Println("reservation failed", j.ID, err)
+			j.Update()
+			continue
+		}
+		return j
 	}
-	u.nextPtr++
-	j := u.Jobs[index]
-	// all below are preliminary, to get rapid gui response.
-	// may be overwritten by update
-	j.Host = node
-	j.Output = OutputDir(j.ID)
-	j.Start = time.Now()
-	return j
 }
 
 func (u *User) HasJob() bool {
@@ -44,3 +47,4 @@ func (u *User) nextJobPtr() int {
 	}
 	return u.nextPtr
 }
+

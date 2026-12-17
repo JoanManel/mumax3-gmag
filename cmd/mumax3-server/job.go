@@ -4,6 +4,8 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
+	"fmt"
 	"time"
 
 	"github.com/mumax/3/httpfs"
@@ -25,10 +27,16 @@ type Job struct {
 	Start      time.Time // When this job was started, if applicable
 	Alive      time.Time // Last time when this job was seen alive
 	duration   time.Duration
+	Reserved bool
+	Uncertain bool
+	Stopped bool
 }
 
 // Find job belonging to ID
+func normalizeJobID(id string) string { return strings.ReplaceAll(id, "\\", "/") }
+
 func JobByName(ID string) *Job {
+	ID = normalizeJobID(ID)
 	user := Users[BaseDir(LocalPath(ID))]
 	if user == nil {
 		log.Println("JobByName: no user for", ID)
@@ -61,32 +69,67 @@ func JobByName(ID string) *Job {
 }
 
 // read job files from storage and update status cache
-func (j *Job) Update() {
-	out := j.LocalOutputDir()
-	if exists(out) {
-		j.Output = thisAddr + "/" + out
-	} else {
-		j.Output = ""
-		j.ExitStatus = ""
-		j.Start = time.Time{}
-		j.Alive = time.Time{}
-		j.duration = 0
-	}
-	if j.Output != "" {
-		j.Host = httpfsRead(out + "host")
-		j.ExitStatus = httpfsRead(out + "exitstatus")
-		j.Start = parseTime(httpfsRead(out + "start"))
-		j.Alive = parseTime(httpfsRead(out + "alive"))
-		j.duration = time.Duration(atoi(httpfsRead(out + "duration")))
-	}
+// A reservation is written before the assignment leaves the origin. It is
+// independent of the output directory so reloads/restarts cannot lose it.
+func (j *Job) reservationPath() string { return j.LocalPath() + ".gmag-reservation" }
+
+func (j *Job) reserve(node string) error {
+ if node == "" { return fmt.Errorf("empty worker") }
+ if _, err := os.Stat(j.LocalPath()); err != nil { return err }
+ f, err := os.OpenFile(j.reservationPath(), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+ if err != nil { return err }
+ _, err = f.WriteString(node)
+ if err == nil { err = f.Sync() }
+ closeErr := f.Close()
+ if err == nil { err = closeErr }
+ // On any failure leave the reservation in place, fail closed.
+ j.Update()
+ return err
 }
 
-// Put job back in queue for later, e.g., when killed.
-func (j *Job) Reque() {
-	log.Println("requeue", j.ID)
-	j.RequeCount++
-	httpfs.Remove(j.LocalOutputDir())
-	j.Update()
+func (j *Job) Update() {
+ out := j.LocalOutputDir()
+ j.Output, j.Host, j.ExitStatus = "", "", ""
+ j.Start, j.Alive, j.duration = time.Time{}, time.Time{}, 0
+ j.Reserved, j.Uncertain, j.Stopped = false, false, false
+ reservation, err := os.ReadFile(j.reservationPath())
+ if err == nil || !os.IsNotExist(err) {
+  j.Reserved = true
+  j.Host = string(reservation)
+  if info, e := os.Stat(j.reservationPath()); e == nil { j.Start = info.ModTime() }
+ }
+ if _, err := os.Stat(out); err == nil || !os.IsNotExist(err) {
+  j.Output = thisAddr + "/" + out
+  if host := httpfsRead(out+"host"); host != "" && !j.Reserved { j.Host = host }
+  j.ExitStatus = httpfsRead(out+"exitstatus")
+  if start := parseTime(httpfsRead(out+"start")); !start.IsZero() { j.Start = start }
+  j.Alive = parseTime(httpfsRead(out+"alive"))
+  j.duration = time.Duration(atoi(httpfsRead(out+"duration")))
+  // New workers publish this marker only after process exit and all writes.
+  j.Stopped = httpfsRead(out+"gmag-stopped") == "1"
+ }
+ if j.active() {
+  last := j.Alive
+  if last.IsZero() { last = j.Start }
+  j.Uncertain = j.Host == "" || time.Since(last) > JobStaleAfter || time.Until(last) > JobStaleAfter
+ }
+}
+
+// A missing heartbeat or a negative RPC is never proof of termination.
+func (j *Job) active() bool {
+ return j.ExitStatus == "" && !j.Stopped && (j.Reserved || (j.Output != "" && j.Host != ""))
+}
+
+// Called only with the queue lock held, after verifying terminal state.
+func (j *Job) Reque() error {
+ j.Update()
+ if j.active() { return fmt.Errorf("job still active or uncertain") }
+ if err := os.RemoveAll(j.LocalOutputDir()); err != nil { return err }
+ if err := os.Remove(j.reservationPath()); err != nil && !os.IsNotExist(err) { return err }
+ log.Println("requeue", j.ID)
+ j.RequeCount++
+ j.Update()
+ return nil
 }
 
 func SetJobError(ID string, err interface{}) {
@@ -163,12 +206,12 @@ func FS(id string) string {
 
 // is job queued?
 func (j *Job) IsQueued() bool {
-	return j.Output == "" && j.RequeCount < MaxRequeue
+	return !j.Reserved && !j.Uncertain && j.Output == "" && j.RequeCount < MaxRequeue
 }
 
 // is job running?
 func (j *Job) IsRunning() bool {
-	return j.Output != "" && j.ExitStatus == "" && j.Host != ""
+	return j.active() && !j.Uncertain
 }
 
 // Host of job with this ID (=first path element). E.g.:
@@ -207,10 +250,11 @@ func (j *Job) Status() string {
 	if j.ExitStatus == "0" {
 		return FINISHED.String()
 	}
+	if j.Uncertain || j.Stopped { return "UNKNOWN" }
 	if j.ExitStatus == "" && j.Host == "" {
 		return FINISHED.String()
 	}
-	if j.Host != "" && j.ExitStatus == "" {
+	if j.IsRunning() {
 		return RUNNING.String()
 	}
 	if j.ExitStatus != "" && j.ExitStatus != "0" {
@@ -221,29 +265,13 @@ func (j *Job) Status() string {
 
 // remove job output
 func Rm(URL string) string {
-	err := httpfs.Remove("http://" + OutputDir(URL))
-
-	// update status after output removal
-	UpdateJob(URL)
-
-	if err != nil {
-		return err.Error()
-	}
-
-	// report re-queue
-	// handy if others remove your jobs
-	job := JobByName(URL)
-	if job != nil {
-		job.RequeCount++
-	}
-
-	// make sure job runs again quickly
-	user := JobUser(URL)
-	u := Users[user]
-	if u != nil {
-		u.nextPtr = 0
-	}
-	return ""
+ WLock()
+ defer WUnlock()
+ j := JobByName(URL)
+ if j == nil { return "no such job" }
+ if err := j.Reque(); err != nil { return err.Error() }
+ if u := Users[j.User()]; u != nil { u.nextPtr = 0 }
+ return ""
 }
 
 // check if path exists
@@ -266,3 +294,4 @@ func httpfsRead(fname string) string {
 	}
 	return string(data)
 }
+
