@@ -1,6 +1,8 @@
 package main
 
 import (
+ "bytes"
+ "strings"
  "os"
  "path/filepath"
  "sync"
@@ -74,10 +76,12 @@ func TestStaleHeartbeatPreservesResultsAndReservation(t *testing.T) {
  if JobByName(id).Status()!="UNKNOWN" || GiveJob("other:35360")!="" { t.Fatal("uncertain job was not protected") }
  if Rm(id)=="" { t.Fatal("uncertain job deleted") }
  if _,err:=os.Stat("user/sub/job.out/result.ovf");err!=nil { t.Fatal(err) }
- // Only explicit worker termination can make an automatic retry eligible.
+ // The prior worker marker is also terminal cancellation, not automatic retry.
  writeJobMetadata(t,"gmag-stopped","1")
  DoWatchdog()
- if GiveJob("other:35360")!=id { t.Fatal("confirmed stop not recovered") }
+ if JobByName(id).Status()!="CANCELLED" || GiveJob("other:35360")!="" { t.Fatal("cancelled job was offered again") }
+ if _,err:=os.Stat("user/sub/job.out/result.ovf");err!=nil { t.Fatal("partial output removed",err) }
+ if Rm(id)!="" || GiveJob("other:35360")!=id { t.Fatal("explicit Redo did not requeue") }
 }
 
 func TestJobClockOffset(t *testing.T) {
@@ -87,4 +91,34 @@ func TestJobClockOffset(t *testing.T) {
   if !local.Add(jobClockOffset(local,remote)).Equal(remote) { t.Fatal("clock offset sign") }
   if !parseTime(remote.Format(time.RFC3339Nano)).Equal(remote) { t.Fatal("UTC round trip") }
  }
+}
+
+func TestCancellationPersistsAcrossReloadAndRestart(t *testing.T) {
+ id := queueFixture(t)
+ if GiveJob("worker:35360")!=id { t.Fatal("assignment") }
+ writeJobMetadata(t,"host","worker:35360")
+ writeJobMetadata(t,"alive",time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano))
+ writeJobMetadata(t,"result.ovf","partial")
+ writeJobMetadata(t,"exitstatus",cancelledExitStatus)
+ DoWatchdog()
+ if JobByName(id).Status()!="CANCELLED" || !JobByName(id).CanRedo() { t.Fatal("cancelled result not recognized") }
+ if GiveJob("other:35360")!="" { t.Fatal("cancelled job offered again") }
+ if LoadUserJobs("user")!="" || GiveJob("other:35360")!="" { t.Fatal("reload requeued cancellation") }
+ Users=map[string]*User{}
+ if LoadUserJobs("user")!="" || GiveJob("other:35360")!="" { t.Fatal("restart requeued cancellation") }
+ if JobByName(id).Status()!="CANCELLED" { t.Fatal("lost cancelled state") }
+ if b,err:=os.ReadFile("user/sub/job.out/result.ovf");err!=nil || string(b)!="partial" { t.Fatal("partial results lost") }
+ if Rm(id)!="" || GiveJob("other:35360")!=id { t.Fatal("explicit Redo failed") }
+}
+
+func TestCancellationActionsRendered(t *testing.T) {
+ j:=&Job{ID:"origin:35360/user/job.mx3",Output:"origin:35360/user/job.out/",Host:"worker:35360",ExitStatus:cancelledExitStatus}
+ var buf bytes.Buffer
+ if err:=templ.ExecuteTemplate(&buf,"Job",j);err!=nil { t.Fatal(err) }
+ if !strings.Contains(buf.String(),"Cancelled") || !strings.Contains(buf.String(),">Redo</a>") { t.Fatal(buf.String()) }
+ j.ExitStatus=""
+ j.Reserved=true
+ buf.Reset()
+ if err:=templ.ExecuteTemplate(&buf,"Job",j);err!=nil { t.Fatal(err) }
+ if strings.Contains(buf.String(),">Redo</a>") { t.Fatal("active job exposes Redo") }
 }

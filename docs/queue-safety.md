@@ -12,8 +12,10 @@ activity the origin checks the worker's JobActivity RPC. A positive reply
 confirms activity; an absent process, timeout, or unsupported RPC is NOT proof
 that a previous grant cannot still run. Such jobs remain UNKNOWN and are not
 automatically reassigned. Successful or failed terminal output is preserved.
-Only an explicit gmag-stopped marker written by an updated worker after exit
-and output closure permits automatic recovery of a killed job. For old workers
+An operator Kill publishes a terminal cancelled exit status after process exit
+and output closure. Previous gmag-stopped markers are also recognized as cancelled.
+Partial output is retained, and only explicit Redo (the existing rm RPC) deletes
+output and requeues the job. For older workers
 or crashes without terminal evidence an operator must verify the old process
 and any writers are gone, stop admissions, and archive the output and reservation
 sidecar before reloading. Never recover uncertain work merely because a peer
@@ -23,8 +25,8 @@ changes of the working directory or files.
 Update every origin before enabling distributed computation; drain and stop old
 workers before replacing binaries. Older origins still have their original
 unsafe watchdog; mixed deployments are not a safety guarantee. Legacy workers
-can report terminal exit status, but their older killed marker is not a safe
-automatic retry signal. No changes to GPU authorization or fair-share selection
+can report terminal exit status, but their older killed marker alone remains insufficient to establish
+terminal state safely. No changes to GPU authorization or fair-share selection
 policy are intended.
 
 The UTC clock RPC is additive, and old time formats remain readable; metadata

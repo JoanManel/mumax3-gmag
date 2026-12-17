@@ -11,7 +11,9 @@ Counts the currently loaded jobs owned by this server, using the existing
 Job.Status classification. Running jobs may execute on another node.
 Jobs owned by peers are not counted, even when computed here.
 Completed means FINISHED in the upstream status classification, not an
-independent validation of result files. Unknown is the remaining classification.
+independent validation of result files. Failed includes operator-cancelled jobs
+(terminal non-success) to preserve the existing five-field contract.
+Unknown is the remaining classification.
 Counts are a snapshot of cached queue state, not a filesystem rescan or a
 distributed transaction. New jobs become visible through existing reload logic.
 Non-GET methods return 405. No token is required for this read-only endpoint.
