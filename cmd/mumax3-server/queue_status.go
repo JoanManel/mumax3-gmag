@@ -28,7 +28,8 @@ func queueSnapshot() queueStatus {
 				s.Running++
 			case "FINISHED":
 				s.Completed++
-			case "FAILED":
+			case "FAILED", "CANCELLED":
+				// Keep the five-field telemetry contract: cancelled is terminal non-success.
 				s.Failed++
 			default:
 				s.Unknown++

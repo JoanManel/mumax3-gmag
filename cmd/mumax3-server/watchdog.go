@@ -29,21 +29,18 @@ func WakeupWatchdog(string) string {
 
 type activityProbe struct { id, host string; job *Job }
 
-// Reconcile disk state first. Only explicit terminal evidence permits recovery;
-// network timeouts, old workers and missing processes remain uncertain.
+// Reconcile disk state without automatically deleting output or reassigning.
+// Network timeouts, old workers and missing processes remain uncertain.
 func DoWatchdog() {
  var probes []activityProbe
  WLock()
  for _, u := range Users {
   for _, j := range u.Jobs {
-   if !j.active() && !j.Stopped { continue }
+   if !j.active() { continue }
    wasUncertain := j.Uncertain
    j.Update()
    if j.ExitStatus != "" { continue }
-   if j.Stopped {
-    if err := j.Reque(); err != nil { log.Println("requeue failed", j.ID, err) } else { u.nextPtr = 0 }
-    continue
-   }
+   if j.Stopped { continue }
    if j.active() && j.Uncertain {
     if !wasUncertain { log.Println("job activity uncertain", j.ID, j.Host) }
     if j.Host != "" { probes = append(probes, activityProbe{j.ID,j.Host,j}) }

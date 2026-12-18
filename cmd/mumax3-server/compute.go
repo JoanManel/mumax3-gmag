@@ -253,7 +253,9 @@ func (p *Process) Run() {
  }
  if !put("duration", fmt.Sprint(nanos)) { return }
  if killed {
-  if put("killed", stamp(time.Now())) { put("gmag-stopped", "1") }
+  put("killed", stamp(time.Now()))
+  // An operator cancellation is terminal, not permission to retry.
+  put("exitstatus", cancelledExitStatus)
  } else {
   put("exitstatus", fmt.Sprint(status))
  }

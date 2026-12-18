@@ -12,6 +12,8 @@ import (
 	"github.com/mumax/3/util"
 )
 
+const cancelledExitStatus = "cancelled"
+
 const MaxRequeue = 10 // maximum number of re-queues, don't run job if re-queued too many times
 
 // compute Job
@@ -105,7 +107,8 @@ func (j *Job) Update() {
   if start := parseTime(httpfsRead(out+"start")); !start.IsZero() { j.Start = start }
   j.Alive = parseTime(httpfsRead(out+"alive"))
   j.duration = time.Duration(atoi(httpfsRead(out+"duration")))
-  // New workers publish this marker only after process exit and all writes.
+  // Previous queue-safety workers publish this marker after process exit and all writes.
+  // Treat it as cancellation, including during a rolling update.
   j.Stopped = httpfsRead(out+"gmag-stopped") == "1"
  }
  if j.active() {
@@ -229,6 +232,7 @@ const (
 	RUNNING
 	FINISHED
 	FAILED
+	CANCELLED
 )
 
 var statusString = map[Status]string{
@@ -236,6 +240,7 @@ var statusString = map[Status]string{
 	RUNNING:  "RUNNING",
 	FINISHED: "FINISHED",
 	FAILED:   "FAILED",
+	CANCELLED: "CANCELLED",
 }
 
 func (s Status) String() string {
@@ -250,7 +255,10 @@ func (j *Job) Status() string {
 	if j.ExitStatus == "0" {
 		return FINISHED.String()
 	}
-	if j.Uncertain || j.Stopped { return "UNKNOWN" }
+	if j.ExitStatus == cancelledExitStatus || (j.ExitStatus == "" && j.Stopped) {
+		return CANCELLED.String()
+	}
+	if j.Uncertain { return "UNKNOWN" }
 	if j.ExitStatus == "" && j.Host == "" {
 		return FINISHED.String()
 	}
@@ -263,7 +271,10 @@ func (j *Job) Status() string {
 	return "UNKNOWN"
 }
 
-// remove job output
+// Redo is only available for terminal output, never active or uncertain work.
+func (j *Job) CanRedo() bool { return j.Output != "" && !j.active() && !j.Uncertain }
+
+// remove job output and explicitly requeue
 func Rm(URL string) string {
  WLock()
  defer WUnlock()
