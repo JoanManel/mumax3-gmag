@@ -19,19 +19,24 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test ./cmd/mumax3-admin
+      - run: go test ./cmd/mumax3-admin ./cmd/mumax3-server
       - if: runner.os == 'Linux'
-        run: go test -race ./cmd/mumax3-admin
+        run: go test -race ./cmd/mumax3-admin ./cmd/mumax3-server
       - if: runner.os == 'Linux'
         run: CGO_ENABLED=0 go build -trimpath -o mumax3-admin ./cmd/mumax3-admin
+      - if: runner.os == 'Linux'
+        run: CGO_ENABLED=0 go build -trimpath -o mumax3-server-gmag ./cmd/mumax3-server
       - if: runner.os == 'Windows'
         run: |
           $env:CGO_ENABLED = "0"
           go build -trimpath -o mumax3-admin.exe ./cmd/mumax3-admin
+          go build -trimpath -o mumax3-server-gmag.exe ./cmd/mumax3-server
       - uses: actions/upload-artifact@v4
         with:
           name: mumax3-admin-${{ runner.os }}
           path: |
             mumax3-admin
             mumax3-admin.exe
+            mumax3-server-gmag
+            mumax3-server-gmag.exe
           if-no-files-found: error

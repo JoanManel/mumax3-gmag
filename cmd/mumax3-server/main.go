@@ -67,8 +67,10 @@ func main() {
 		DetectGPUs()
 	}
 	gpuPermissions.init(len(GPUs), len(gpuUUIDs) == 0)
+	loadGPUInfo()
 	LoadJobs()
 
+	http.HandleFunc("/node/info", nodeInfoHTTP)
 	http.HandleFunc("/queue/status", queueStatusHTTP)
 	http.HandleFunc("/gpu-control/status", gpuStatusHTTP)
 	http.HandleFunc("/gpu-control/permission", gpuPermissionHTTP)
@@ -80,6 +82,7 @@ func main() {
 	// Bind the canonical listener before starting discovery and computation.
 	listener, err := net.Listen("tcp", thisAddr)
 	Fatal(err)
+	if err := startRemoteGPU(); err != nil { log.Fatal(err) }
 	// Listen and serve on all interfaces
 	go func() {
 		log.Println("serving at", thisAddr)
@@ -232,3 +235,4 @@ func atobyte(a string) uint {
 	}
 	return uint(i)
 }
+

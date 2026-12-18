@@ -30,6 +30,7 @@ func TestProbeAndInventory(t *testing.T) {
   case "/queue/status":
    if mode.Load()=="offline" {http.Error(w,"unavailable",503);return}
    w.Write([]byte(`{"queued":3,"running":2,"completed":1,"failed":0,"unknown":0}`))
+  case "/node/info":http.NotFound(w,r)
   default:t.Errorf("unexpected route %s",r.URL.Path);http.NotFound(w,r)
   }
  }))

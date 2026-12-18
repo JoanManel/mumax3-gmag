@@ -6,9 +6,9 @@
 body{max-width:1180px;margin:0 auto;padding:18px}h1{font-size:23px;margin:0}header,.summary,.nodehead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 small,.muted{color:var(--muted)}.summary{margin:16px 0}.metric{border:1px solid var(--line);border-radius:8px;flex:1;min-width:110px;padding:10px 12px}.metric strong{display:block;font-size:23px}
 .node{border:1px solid var(--line);border-radius:8px;margin:10px 0;overflow:hidden}.nodehead{padding:9px 12px;background:#8595a512}.nodehead a{font-weight:600}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:7px 12px;border-top:1px solid var(--line)}th{font-size:12px;color:var(--muted)}td code{font-size:12px;overflow-wrap:anywhere}
-.good{color:#16834d}.warn{color:#b46b13}.bad{color:#c84a4a}.note{padding:9px 12px;margin:0}.scroll{overflow-x:auto}a{color:inherit}footer{margin-top:16px}
+.good{color:#16834d}.warn{color:#b46b13}.bad{color:#c84a4a}.note{padding:9px 12px;margin:0}.scroll{overflow-x:auto}a{color:inherit}footer{margin-top:16px}form{display:inline}button{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:5px;cursor:pointer;background:transparent;color:inherit}button:hover{background:#8595a525}
 </style></head><body>
-<header><h1>MuMax Admin</h1><span>Read-only monitoring</span></header>
+<header><h1>MuMax Admin</h1><span>{{if .ControlEnabled}}Authenticated local dashboard{{else}}Read-only monitoring{{end}}</span></header>
 <p class="muted">Scan: {{.Scan}} · Ports: {{.Ports}} · {{if .Updated.IsZero}}Initial scan in progress{{else}}Last poll: {{.Updated.Format "2006-01-02 15:04:05 UTC"}}{{end}}</p>
 <div class="summary">
 <div class="metric"><small>Fully reporting nodes</small><strong>{{.Online}} / {{len .Nodes}}</strong></div>
@@ -19,11 +19,13 @@ small,.muted{color:var(--muted)}.summary{margin:16px 0}.metric{border:1px solid 
 {{range .Nodes}}
 <section class="node">
 <div class="nodehead"><span>{{if .Name}}<b>{{.Name}}</b> · {{end}}<a href="http://{{.Address}}/">{{.Address}}</a></span>
+<span class="muted">{{if .Mode}}{{.Mode}} · {{.Authority}}{{else}}Mode unknown{{end}}{{if .RemoteVerified}} · <span class="good">Verified</span>{{else if .RemoteError}} · <span class="warn">Control unavailable</span>{{end}}</span>
 {{if eq .State "Online"}}<span class="good">Online</span>{{else if eq .State "Partial"}}<span class="warn">Partial</span>{{else}}<span class="bad">Unavailable</span>{{end}}
 {{if .Queue}}<span>Queued: <b>{{.Queue.Queued}}</b> · Running: {{.Queue.Running}} · Finished: {{.Queue.Completed}} · Failed: {{.Queue.Failed}} · Unknown: {{.Queue.Unknown}}</span>{{else}}<span class="muted">Queue unavailable</span>{{end}}
+{{if .RemoteVerified}}{{if .GPUs}}<form method="post" action="/control"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="address" value="{{.Address}}"><button name="action" value="enable">Enable all</button> <button name="action" value="disable">Disable all</button></form>{{end}}{{end}}
 </div>
-{{if .GPUs}}<div class="scroll"><table><thead><tr><th>GPU</th><th>UUID</th><th>Permission</th><th>Activity</th></tr></thead><tbody>
-{{range .GPUs}}<tr><td>{{.Slot}}</td><td><code>{{.UUID}}</code></td><td>{{if eq .Permission "Enabled"}}<span class="good">Enabled</span>{{else}}Disabled{{end}}</td><td>{{if eq .Activity "Draining"}}<span class="warn">Draining</span>{{else}}{{.Activity}}{{end}}</td></tr>{{else}}<tr><td colspan="4">No GPU UUIDs reported.</td></tr>{{end}}
+{{if .GPUs}}<div class="scroll"><table><thead><tr><th>GPU</th><th>GPU information</th><th>Permission</th><th>Activity</th>{{if .RemoteVerified}}<th>Control</th>{{end}}</tr></thead><tbody>
+{{$node := .}}{{range .GPUs}}<tr><td>{{.Slot}}</td><td>{{if .Model}}<b>{{.Model}}</b> · {{.MemoryMiB}} MiB<br>{{end}}<code>{{.UUID}}</code></td><td>{{if eq .Permission "Enabled"}}<span class="good">Enabled</span>{{else}}Disabled{{end}}</td><td>{{if eq .Activity "Draining"}}<span class="warn">Draining</span>{{else}}{{.Activity}}{{end}}</td>{{if $node.RemoteVerified}}<td><form method="post" action="/control"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="address" value="{{$node.Address}}"><input type="hidden" name="uuid" value="{{.UUID}}">{{if eq .Permission "Enabled"}}<button name="action" value="disable">Disable</button>{{else}}<button name="action" value="enable">Enable</button>{{end}}</form></td>{{end}}</tr>{{else}}<tr><td colspan="4">No GPU UUIDs reported.</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="note muted">GPU status unavailable</p>{{end}}
 {{if ne .State "Online"}}<p class="note muted">Last successful response: {{.LastSeen.Format "2006-01-02 15:04:05 UTC"}}</p>{{end}}
 </section>
