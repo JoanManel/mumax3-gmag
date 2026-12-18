@@ -16,7 +16,7 @@ func BaseDir(dir string) string {
 	if strings.HasPrefix(dir, "http://") {
 		return BaseDir(dir[len("http://"):])
 	}
-	firstSlash := strings.Index(dir, "/")
+	firstSlash := strings.IndexAny(dir, "/\\")
 	switch {
 	case firstSlash < 0:
 		return dir
@@ -47,3 +47,4 @@ func MustParseURL(URL string) *url.URL {
 	}
 	return u
 }
+

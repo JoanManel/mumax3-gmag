@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -19,8 +20,10 @@ var methods = map[string]RPCFunc{
 	"LoadUserJobs":   LoadUserJobs,
 	"Ping":           Ping,
 	"UpdateJob":      UpdateJob,
+	"JobActivity":    JobActivity,
 	"Rescan":         func(string) string { go FindPeers(IPs, MinPort, MaxPort); return "" },
 	"WhatsTheTime":   WhatsTheTime,
+	"WhatsTheTimeUTC": WhatsTheTimeUTC,
 	"WakeupWatchdog": WakeupWatchdog,
 	"rm":             Rm,
 }
@@ -64,7 +67,8 @@ func RPCCall(addr, method, arg string) (ret string, err error) {
 	//defer func() { log.Println(" > call  ", addr, method, arg, "->", ret, err) }()
 
 	//TODO: escape args?
-	resp, err := httpClient.Get("http://" + addr + "/do/" + method + "/" + arg)
+	u := url.URL{Scheme: "http", Host: addr, Path: "/do/" + method + "/" + arg}
+	resp, err := httpClient.Get(u.String())
 	if err != nil {
 		//log.Println("*** RPC  error: ", err)
 		return "", err
@@ -84,3 +88,4 @@ func RPCCall(addr, method, arg string) (ret string, err error) {
 	}
 
 }
+

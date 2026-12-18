@@ -35,12 +35,16 @@ func GiveJob(nodeAddr string) string {
 	if user == "" {
 		return ""
 	}
-	Users[user].FairShare += 1 // 1 second penalty because a job has started
-	return Users[user].giveJob(nodeAddr).ID
+	j := Users[user].giveJob(nodeAddr)
+	if j == nil { return "" }
+	Users[user].FairShare += 1
+	log.Println("assigned", j.ID, "to", nodeAddr)
+	return j.ID
 }
 
 func AddFairShare(s string) string {
 	username := BaseDir(s)
+	if len(s) <= len(username) { return "invalid share" }
 	share := atoi(s[len(username)+1:])
 
 	WLock()
@@ -72,6 +76,7 @@ func nextUser() string {
 func LoadJobs() {
 	dir, err := os.Open(".")
 	Fatal(err)
+	defer dir.Close()
 	subdirs, err2 := dir.Readdir(-1)
 	Fatal(err2)
 
@@ -87,11 +92,11 @@ func LoadUserJobs(dir string) string {
 	log.Println("LoadUserJobs", dir)
 	var newJobs []*Job
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if strings.HasSuffix(path, ".mx3") && !strings.HasPrefix(info.Name(), ".") {
-			ID := thisAddr + "/" + path
+		if err != nil { return err }
+		if !info.IsDir() && strings.HasSuffix(path, ".mx3") && !strings.HasPrefix(info.Name(), ".") {
+			ID := thisAddr + "/" + filepath.ToSlash(path)
 			log.Println("addingJob", ID)
 			job := &Job{ID: ID}
-			job.Update()
 			newJobs = append(newJobs, job)
 		}
 		return nil
@@ -99,12 +104,21 @@ func LoadUserJobs(dir string) string {
 	l := joblist(newJobs)
 	sort.Sort(&l)
 
-	Fatal(err) // TODO: recover?
+	if err != nil { log.Println("LoadUserJobs", err); return err.Error() }
 
 	WLock()
 	defer WUnlock()
 	if _, ok := Users[dir]; !ok {
 		Users[dir] = NewUser()
+	}
+	old := make(map[string]*Job)
+	for _, j := range Users[dir].Jobs { old[normalizeJobID(j.ID)] = j }
+	for i, j := range newJobs {
+		if prev := old[j.ID]; prev != nil {
+			prev.ID = j.ID
+			newJobs[i] = prev
+		}
+		newJobs[i].Update()
 	}
 	Users[dir].Jobs = newJobs
 	Users[dir].nextPtr = 0
@@ -150,3 +164,4 @@ func RunShareDecay() {
 		WUnlock()
 	}
 }
+

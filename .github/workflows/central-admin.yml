@@ -1,7 +1,7 @@
 name: Central admin checks and packages
 on:
   push:
-    branches: [gmag/central-admin]
+    branches: [gmag/central-admin, gmag/queue-safety]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test ./cmd/mumax3-admin ./cmd/mumax3-server
+      - run: go test ./cmd/mumax3-admin ./cmd/mumax3-server ./httpfs
       - if: runner.os == 'Linux'
         run: go test -race ./cmd/mumax3-admin ./cmd/mumax3-server
       - name: Build, test and package Linux
@@ -50,7 +50,7 @@ jobs:
             else
               cp packaging/config.example.json "$name/server-config.reference.json"
               cp -r examples/server-test "$name/"
-              cp docs/{queue-status-api,service-deployment}.md "$name/docs/"
+              cp docs/{queue-status-api,service-deployment,queue-safety}.md "$name/docs/"
             fi
             printf '%s\n' "$GITHUB_SHA" > "$name/COMMIT"
             chmod +x "$name/"*.sh
@@ -93,7 +93,7 @@ jobs:
             } else {
               Copy-Item packaging/config.example.json "$name/server-config.reference.json"
               Copy-Item examples/server-test $name -Recurse
-              Copy-Item docs/queue-status-api.md,docs/service-deployment.md "$name/docs/"
+              Copy-Item docs/queue-status-api.md,docs/service-deployment.md,docs/queue-safety.md "$name/docs/"
             }
             $env:GITHUB_SHA | Set-Content "$name/COMMIT" -Encoding ascii
             $root = (Resolve-Path $name).Path
