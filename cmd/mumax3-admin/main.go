@@ -38,6 +38,7 @@ type queue struct {
 
 type node struct {
  Address string `json:"address"`
+ Name string `json:"name,omitempty"`
  GPUs *[]gpu `json:"gpus"`
  Queue *queue `json:"queue"`
  LastSeen time.Time `json:"last_seen"`
@@ -112,6 +113,22 @@ func readJSON(ctx context.Context,c *http.Client,addr,path string,dst any) error
  if len(data)>limit{return fmt.Errorf("response too large")}
  return json.Unmarshal(data,dst)
 }
+// Resolve display names through the operating system, including local hosts
+// entries where supported. Names are metadata, never connection targets.
+func resolveName(ctx context.Context,addr string,lookup func(context.Context,string)([]string,error)) string {
+ host,_,err:=net.SplitHostPort(addr)
+ if err!=nil {return ""}
+ ctx,cancel:=context.WithTimeout(ctx,500*time.Millisecond)
+ defer cancel()
+ names,err:=lookup(ctx,host)
+ if err!=nil {return ""}
+ for _,name:=range names {
+  name=strings.TrimSuffix(strings.TrimSpace(name),".")
+  if name!="" && net.ParseIP(name)==nil {return name}
+ }
+ return ""
+}
+
 func probe(ctx context.Context,c *http.Client,addr string) node {
  n:=node{Address:addr}
  var gs []gpu
@@ -133,7 +150,10 @@ func probe(ctx context.Context,c *http.Client,addr string) node {
   for _,v:=range []*int{q.Queued,q.Running,q.Completed,q.Failed,q.Unknown} { if v==nil || *v<0 { e=fmt.Errorf("invalid queue status");break } }
  }
  if e==nil { n.Queue=&q } else { n.QueueError=e.Error() }
- if n.State()!="Unavailable" { n.LastSeen=time.Now().UTC() }
+ if n.State()!="Unavailable" {
+  n.LastSeen=time.Now().UTC()
+  n.Name=resolveName(ctx,addr,net.DefaultResolver.LookupAddr)
+ }
  return n
 }
 
@@ -175,6 +195,7 @@ func (i *inventory) apply(n node) {
  if n.State()=="Unavailable" {
   old,known:=i.nodes[n.Address];if !known{return}
   n.LastSeen=old.LastSeen
+  n.Name=old.Name
  }
  i.nodes[n.Address]=n
 }

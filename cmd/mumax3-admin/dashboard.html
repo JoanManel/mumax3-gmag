@@ -18,7 +18,7 @@ small,.muted{color:var(--muted)}.summary{margin:16px 0}.metric{border:1px solid 
 </div>
 {{range .Nodes}}
 <section class="node">
-<div class="nodehead"><a href="http://{{.Address}}/">{{.Address}}</a>
+<div class="nodehead"><span>{{if .Name}}<b>{{.Name}}</b> · {{end}}<a href="http://{{.Address}}/">{{.Address}}</a></span>
 {{if eq .State "Online"}}<span class="good">Online</span>{{else if eq .State "Partial"}}<span class="warn">Partial</span>{{else}}<span class="bad">Unavailable</span>{{end}}
 {{if .Queue}}<span>Queued: <b>{{.Queue.Queued}}</b> · Running: {{.Queue.Running}} · Finished: {{.Queue.Completed}} · Failed: {{.Queue.Failed}} · Unknown: {{.Queue.Unknown}}</span>{{else}}<span class="muted">Queue unavailable</span>{{end}}
 </div>

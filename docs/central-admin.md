@@ -33,6 +33,9 @@ Ping RPC (which would register the monitor as a compute peer), never
 follows redirects, and does not send authorization credentials. It does
 not discover unmodified upstream servers without these APIs. Configure
 one canonical address per server; aliases are not deduplicated.
+Display names are resolved using the monitor host’s system resolver (local
+hosts file or DNS, depending on OS configuration). Unresolved nodes display
+their address alone; names are never used as request destinations.
 The monitor scans periodically (default 60 seconds) and polls discovered
 nodes (default 5 seconds). Requests are bounded by a timeout and a
 32-worker pool. Full scans may delay subsequent refreshes. The browser
