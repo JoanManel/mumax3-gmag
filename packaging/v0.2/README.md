@@ -1,6 +1,6 @@
-# MuMax GMAG 0.2.0 development packages
+# MuMax Server and MuMax Admin v0.2.0 packages
 
-These are development candidates, not a final release. Each archive contains one executable:
+Each archive contains one executable:
 - mumax3-server-gmag: requires the separately installed official MuMax3 engine and NVIDIA driver.
 - mumax3-admin: independent monitor and optional authenticated controller, does not require CUDA.
 

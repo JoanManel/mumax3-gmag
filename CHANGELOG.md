@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.2.0
+
+- Rebased on upstream master of 8 December 2026, retaining upstream benchmarks and documentation.
+- Independent central monitor with optional mutually authenticated remote GPU control.
+- Persistent reservations, conservative recovery, terminal cancellation and explicit Redo.
+- Rounded GPU-seconds display (accounting unchanged), neutral server title.
+- Windows and Linux AMD64 packages for server and administrator.
+
+Software and packaging validation does not certify physical GPU behavior or a hardened deployment.
+
 ## v0.1.0-rc2 (release candidate)
 
 - Compact status layout, periodic browser refresh and per-user filtering/sorting.

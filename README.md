@@ -1,10 +1,10 @@
-# MuMax-server GMAG
+# MuMax Server — GPU authorization extension
 
 A small extension of the upstream [MuMax3](https://github.com/mumax/3)
 distributed simulation server for research labs that share NVIDIA GPUs
 between micromagnetic simulations and other applications.
 
-**Current candidate: v0.1.0-rc2** (branch `release/gmag-rc2`). The simulator,
+**Version: v0.2.0** (branch `release/gmag-v0.2.0`). The simulator,
 CUDA libraries and driver are obtained separately; the fork builds a
 distinct server executable, `mumax3-server-gmag` (Windows: `.exe`).
 It does not replace the official simulator or server executable.
@@ -14,13 +14,16 @@ It does not replace the official simulator or server executable.
 - Select physical GPU UUIDs and independently authorize each GPU.
 - Withdraw permission without interrupting an already admitted simulation.
 - Standalone mode: local browser authorization controls.
-- Managed mode: authenticated loopback API for an external resource agent.
+- Managed mode: authenticated loopback API for an external resource agent, or optional mutually authenticated remote authority.
 - Compact monitoring page, automatic refresh, individual user job filters,
   sorting, corrected Windows file links and immediate local peer display.
 - Read-only local queue summary for external coordination.
+- Persistent job reservations and conservative recovery of uncertain work.
+- Terminal cancellation with explicit Redo; independent MuMax Admin dashboard.
 
-The original distributed scheduler, peer protocol, file service, job layout and
-numerical engine are retained. The candidate does not implement job priorities,
+The upstream numerical engine is unchanged. The distributed scheduler retains
+fair-share selection with additional reservation and terminal-state safeguards.
+The file service and existing RPC remain compatible extensions. This version does not implement job priorities,
 global GPU allocation, physical release certification or persistent GPU permissions.
 Physical and multi-host validation are deployment-specific.
 
@@ -31,7 +34,7 @@ Build only the server using Go (no CUDA toolkit or C compiler needed for this
 server-only build):
 
 ```sh
-git clone --branch release/gmag-rc2 https://github.com/JoanManel/mumax3-gmag.git
+git clone --branch release/gmag-v0.2.0 https://github.com/JoanManel/mumax3-gmag.git
 cd mumax3-gmag
 CGO_ENABLED=0 go test ./cmd/mumax3-server
 CGO_ENABLED=0 go build -trimpath -o mumax3-server-gmag ./cmd/mumax3-server
@@ -43,7 +46,10 @@ production job root with a running official server. GPU UUIDs are obtained
 with `nvidia-smi --query-gpu=index,name,uuid --format=csv`.
 Explicit UUID mode starts with all listed GPUs disabled.
 
-- [Installation and smoke test](packaging/README.md)
+- [Installation and smoke test](packaging/v0.2/README.md)
+- [MuMax Admin and remote control](docs/central-admin.md)
+- [Distributed queue safety and recovery](docs/queue-safety.md)
+- [Release notes](docs/release-notes-v0.2.0.md)
 - [Service deployment on Windows and Linux](docs/service-deployment.md)
 - [GPU authorization semantics and API](gmag/docs/minimal-extension.md)
 - [Queue telemetry API](docs/queue-status-api.md)

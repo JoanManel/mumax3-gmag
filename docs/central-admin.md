@@ -1,6 +1,6 @@
 # MuMax Admin — monitoring and optional remote control
 
-An independent, experimental monitor for MuMax3 GMAG RC2 or compatible servers.
+An independent monitor and optional controller for the MuMax Server extension v0.2.0 or compatible servers.
 No changes to the compute server or GPUAdmin are needed. No GPU or CUDA is
 required on the monitor machine.
 
@@ -57,7 +57,7 @@ configuration as described below, while the managed loopback contract remains
 unchanged by default. Disable prevents new admissions and preserves admitted
 work. No automatic fallback or reassignment on loss of communication.
 
-## Phase 2 — authenticated remote authority (experimental)
+## Authenticated remote authority (opt-in)
 
 The existing RC2 endpoints and local managed bearer-token contract remain
 unchanged when `-gpu-authority=local` (the default). Remote authority is

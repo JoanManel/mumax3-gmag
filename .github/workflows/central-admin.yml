@@ -1,7 +1,7 @@
 name: Central admin checks and packages
 on:
   push:
-    branches: [gmag/central-admin, gmag/queue-safety]
+    branches: [gmag/central-admin, gmag/queue-safety, release/gmag-v0.2.0]
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           for component in mumax3-admin mumax3-server-gmag; do
-            name="$component-v0.2.0-dev-linux-amd64"
+            name="$component-v0.2.0-linux-amd64"
             mkdir -p "$name/docs"
             target="$component"
             if [[ "$component" == mumax3-server-gmag ]]; then target=mumax3-server; fi
@@ -77,7 +77,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory dist | Out-Null
           foreach ($component in @('mumax3-admin','mumax3-server-gmag')) {
-            $name = "$component-v0.2.0-dev-windows-amd64"
+            $name = "$component-v0.2.0-windows-amd64"
             New-Item -ItemType Directory "$name/docs" -Force | Out-Null
             $target = $component
             if ($component -eq 'mumax3-server-gmag') { $target = 'mumax3-server' }
@@ -120,3 +120,34 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    if: github.ref == 'refs/heads/release/gmag-v0.2.0'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mumax3-gmag-packages-*
+          path: dist
+          merge-multiple: true
+      - name: Verify and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c *.sha256)
+          test "$(find dist -maxdepth 1 -name '*.sha256' | wc -l)" -eq 4
+          if gh release view v0.2.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v0.2.0 already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v0.2.0 dist/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "MuMax Server and MuMax Admin v0.2.0" \
+            --notes-file docs/release-notes-v0.2.0.md

@@ -1,6 +1,6 @@
 # Security and deployment scope
 
-MuMax-server GMAG RC2 is a minimal extension intended for trusted research
+The MuMax Server extension is intended for trusted research
 networks. It is not a hardened public multi-tenant compute service.
 
 - The upstream distributed HTTP RPC, job controls, file service and debug
@@ -14,6 +14,9 @@ networks. It is not a hardened public multi-tenant compute service.
 - GPU permission mutations require loopback source and Host. Standalone manual
   control is local-only, and managed mode additionally requires a private
   bearer token and rejects browser Origin requests. The two modes are exclusive.
+- Optional remote managed authority uses a separate mutual-TLS listener with
+  certificate validation and administrator leaf pinning. In that mode the local
+  permission API is disabled. See docs/central-admin.md for its trust boundary.
 - Explicit GPU UUIDs start disabled; permission state is not persistent.
   A completed drain is a local logical observation, not a physical GPU release
   certificate or verified remote publication. Independently check GPU processes
