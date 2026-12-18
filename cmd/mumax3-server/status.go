@@ -238,7 +238,7 @@ document.addEventListener("DOMContentLoaded",()=>{
 	<h3>Users</h3><p>
 	<table>
 	{{range $k,$v := .Users}} <tr>
-		<td>{{$k}}</td><td>{{$v.FairShare}} GPU-seconds</td><td>{{with .HasJob}} has {{else}} no {{end}} queued jobs</td>
+		<td>{{$k}}</td><td>{{printf "%.0f" $v.FairShare}} GPU-seconds</td><td>{{with .HasJob}} has {{else}} no {{end}} queued jobs</td>
 	</tr>{{end}}
 	</table>
 	<b>Next job for:</b> {{.NextUser}}
