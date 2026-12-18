@@ -183,7 +183,7 @@ document.addEventListener("DOMContentLoaded",()=>{
 <body>
 
 <header id="server-header" class="server-header">
-<div><h1>MuMax-server GMAG</h1><div class="subtitle">{{.ThisAddr}}</div></div>
+<div><h1>MuMax Server</h1><div class="subtitle">{{.ThisAddr}}</div></div>
 <div class="uptime"><div class="subtitle">Uptime</div><b>{{.Uptime}}</b><div id="refresh-note" class="refresh-note">Live · 2s</div></div>
 </header>
 <section id="peer-panel"><h2>Peer nodes</h2>
