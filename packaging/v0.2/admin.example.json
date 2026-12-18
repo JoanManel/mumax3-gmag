@@ -1,0 +1,9 @@
+{
+  "scan": "192.0.2.1-20",
+  "ports": "35360",
+  "listen": "127.0.0.1:35362",
+  "refresh": "5s",
+  "discovery": "60s",
+  "timeout": "2s",
+  "control_port": 35363
+}

@@ -1,4 +1,4 @@
-name: Central admin checks
+name: Central admin checks and packages
 on:
   push:
     branches: [gmag/central-admin]
@@ -9,7 +9,11 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,21 +26,97 @@ jobs:
       - run: go test ./cmd/mumax3-admin ./cmd/mumax3-server
       - if: runner.os == 'Linux'
         run: go test -race ./cmd/mumax3-admin ./cmd/mumax3-server
-      - if: runner.os == 'Linux'
-        run: CGO_ENABLED=0 go build -trimpath -o mumax3-admin ./cmd/mumax3-admin
-      - if: runner.os == 'Linux'
-        run: CGO_ENABLED=0 go build -trimpath -o mumax3-server-gmag ./cmd/mumax3-server
-      - if: runner.os == 'Windows'
+      - name: Build, test and package Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+          GOARCH: amd64
         run: |
-          $env:CGO_ENABLED = "0"
-          go build -trimpath -o mumax3-admin.exe ./cmd/mumax3-admin
-          go build -trimpath -o mumax3-server-gmag.exe ./cmd/mumax3-server
+          set -euo pipefail
+          mkdir -p dist
+          for component in mumax3-admin mumax3-server-gmag; do
+            name="$component-v0.2.0-dev-linux-amd64"
+            mkdir -p "$name/docs"
+            target="$component"
+            if [[ "$component" == mumax3-server-gmag ]]; then target=mumax3-server; fi
+            go build -trimpath -o "$name/$component" "./cmd/$target"
+            "$name/$component" -h
+            cp packaging/v0.2/{install.sh,uninstall.sh,README.md} "$name/"
+            cp LICENSE SECURITY.md "$name/"
+            cp docs/central-admin.md "$name/docs/"
+            if [[ "$component" == mumax3-admin ]]; then
+              cp packaging/v0.2/admin.example.json "$name/"
+            else
+              cp packaging/config.example.json "$name/server-config.reference.json"
+              cp -r examples/server-test "$name/"
+              cp docs/{queue-status-api,service-deployment}.md "$name/docs/"
+            fi
+            printf '%s\n' "$GITHUB_SHA" > "$name/COMMIT"
+            chmod +x "$name/"*.sh
+            (cd "$name" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+            dest="$RUNNER_TEMP/install-$component"
+            mkdir -p "$dest"
+            touch "$dest/mumax3-server"
+            bash "$name/install.sh" "$dest"
+            test -x "$dest/$component"
+            if bash "$name/install.sh" "$dest"; then echo 'Overwrite accepted'; exit 1; fi
+            bash "$name/uninstall.sh" "$dest"
+            test ! -e "$dest/$component"
+            test -e "$dest/mumax3-server"
+            tar -czf "dist/$name.tar.gz" "$name"
+            (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          done
+      - name: Build, test and package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+          GOARCH: amd64
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory dist | Out-Null
+          foreach ($component in @('mumax3-admin','mumax3-server-gmag')) {
+            $name = "$component-v0.2.0-dev-windows-amd64"
+            New-Item -ItemType Directory "$name/docs" -Force | Out-Null
+            $target = $component
+            if ($component -eq 'mumax3-server-gmag') { $target = 'mumax3-server' }
+            $exe = "$component.exe"
+            go build -trimpath -o "$name/$exe" "./cmd/$target"
+            if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+            & "./$name/$exe" -h
+            if ($LASTEXITCODE -ne 0) { throw 'Help failed' }
+            Copy-Item packaging/v0.2/install.ps1,packaging/v0.2/uninstall.ps1,packaging/v0.2/README.md,LICENSE,SECURITY.md $name
+            Copy-Item docs/central-admin.md "$name/docs/"
+            if ($component -eq 'mumax3-admin') {
+              Copy-Item packaging/v0.2/admin.example.json $name
+            } else {
+              Copy-Item packaging/config.example.json "$name/server-config.reference.json"
+              Copy-Item examples/server-test $name -Recurse
+              Copy-Item docs/queue-status-api.md,docs/service-deployment.md "$name/docs/"
+            }
+            $env:GITHUB_SHA | Set-Content "$name/COMMIT" -Encoding ascii
+            $root = (Resolve-Path $name).Path
+            Get-ChildItem $root -File -Recurse | Where-Object Name -ne SHA256SUMS | Sort-Object FullName | ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+              "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"
+            } | Set-Content "$name/SHA256SUMS" -Encoding ascii
+            $dest = Join-Path $env:RUNNER_TEMP "install-$component"
+            New-Item -ItemType Directory $dest -Force | Out-Null
+            New-Item -ItemType File "$dest/mumax3-server.exe" | Out-Null
+            & "./$name/install.ps1" -Destination $dest
+            if (!(Test-Path "$dest/$exe")) { throw 'Install failed' }
+            $refused = $false
+            try { & "./$name/install.ps1" -Destination $dest } catch { $refused = $true }
+            if (!$refused) { throw 'Overwrite accepted' }
+            & "./$name/uninstall.ps1" -Destination $dest
+            if ((Test-Path "$dest/$exe") -or !(Test-Path "$dest/mumax3-server.exe")) { throw 'Uninstall failed' }
+            Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
+            "$((Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLowerInvariant())  $name.zip" | Set-Content "dist/$name.zip.sha256" -Encoding ascii
+          }
       - uses: actions/upload-artifact@v4
         with:
-          name: mumax3-admin-${{ runner.os }}
-          path: |
-            mumax3-admin
-            mumax3-admin.exe
-            mumax3-server-gmag
-            mumax3-server-gmag.exe
+          name: mumax3-gmag-packages-${{ matrix.target }}
+          path: dist/*
           if-no-files-found: error
+          retention-days: 30
