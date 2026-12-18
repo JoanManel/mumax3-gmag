@@ -249,7 +249,7 @@ func handler(i *inventory,scan,ports string) http.Handler {
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("X-Content-Type-Options","nosniff")
-  w.Header().Set("Referrer-Policy","no-referrer")
+  // Same-origin form navigation must retain Origin; no-referrer\n  // causes browser POSTs to send Origin: null, which we reject.\n  w.Header().Set("Referrer-Policy","same-origin")
   w.Header().Set("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
   if i.remote!=nil {
    if !localDashboardRequest(r,i.host) {http.Error(w,"local dashboard required",403);return}

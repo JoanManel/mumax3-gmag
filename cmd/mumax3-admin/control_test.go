@@ -45,6 +45,8 @@ func TestRemoteControlDashboard(t *testing.T) {
  }
  rr:=request("GET","/",i.host,"","",addr)
  if rr.Code!=200||!strings.Contains(rr.Body.String(),"Enable all")||!strings.Contains(rr.Body.String(),"Example GPU")||!strings.Contains(rr.Body.String(),"</html>"){t.Fatal(rr.Body.String())}
+ if rr.Header().Get("Referrer-Policy")!="same-origin" {t.Fatal("form navigation must preserve same-origin Origin header")}
+ if request("POST","/control",i.host,i.csrf,"null",addr).Code!=403 {t.Fatal("opaque origin accepted")}
  if request("GET","/control",i.host,i.csrf,"",addr).Code!=405 {t.Fatal("GET mutated")}
  if request("POST","/control",i.host,"wrong","",addr).Code!=403 {t.Fatal("bad CSRF accepted")}
  if request("POST","/control","evil.example",i.csrf,"",addr).Code!=403 {t.Fatal("bad host accepted")}
