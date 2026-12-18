@@ -1,0 +1,11 @@
+// GMAG server smoke test: 01-relax
+SetGridSize(32, 32, 1)
+SetCellSize(5e-9, 5e-9, 5e-9)
+Msat = 800e3
+Aex = 13e-12
+alpha = 0.02
+m = uniform(1, 0.1, 0.05)
+B_ext = vector(0, 0, 0.01)
+relax()
+tablesave()
+save(m)

@@ -1,0 +1,12 @@
+// GMAG server smoke test: 04-damping
+SetGridSize(64, 64, 1)
+SetCellSize(5e-9, 5e-9, 5e-9)
+Msat = 800e3
+Aex = 13e-12
+alpha = 0.1
+m = uniform(1, 0.1, 0.05)
+B_ext = vector(0.01, 0, 0.01)
+TableAutoSave(1.5e-10)
+run(3e-9)
+tablesave()
+save(m)
